@@ -1,9 +1,9 @@
 ## Interface: 16001
 ## Title: Quinta's Raid Consumables
-## Notes: Your raid consumables: bags, bank, what's missing, Auctionator prices, and buying it at the auction house
+## Notes: Your raid consumables: bags, bank, what's missing, Auctionator prices, buying it at the auction house, and a buff bar to use and refresh your buffs
 ## Author: Quinta
 ## IconTexture: Interface\AddOns\QuintasRaidConsumables\Media\Icon
-## Version: 1.0.1
+## Version: 1.1.0
 ## SavedVariables: QuintasRaidConsumablesDB
 ## OptionalDeps: Auctionator, EllesmereUI
 
@@ -12,3 +12,4 @@ ConsumableData.lua
 Consumables.lua
 AHBuy.lua
 ConsumablesWindow.lua
+BuffBar.lua

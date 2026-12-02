@@ -13,7 +13,7 @@ local OPTION_DEFAULTS = { openAtBank = true, openAtAH = true, autoConfirm = true
 local bankOpen, ahOpen = false, false
 
 -- Ready-made list lookups by item ID: name, buff duration, window section
-local presetNames, presetDurations, presetSections = {}, {}, {}
+local presetNames, presetDurations, presetSections, presetEngineering, presetClasses = {}, {}, {}, {}, {}
 local function LoadPresets()
     if next(presetNames) then return end
     for _, cat in ipairs(QPP.consumablePresets) do
@@ -21,9 +21,15 @@ local function LoadPresets()
             presetNames[item[1]] = item[2]
             presetDurations[item[1]] = item[4]
             presetSections[item[1]] = cat.section
+            presetEngineering[item[1]] = item[6]
+            if cat.section ~= "reagents" then presetClasses[item[1]] = item[5] end
         end
     end
 end
+QPP.LoadPresets = LoadPresets
+
+-- the class(es) a ready-made item is for ("ROGUE" or a list), nil = everyone
+function QPP:PresetClasses(id) LoadPresets(); return presetClasses[id] end
 local function PresetName(id) LoadPresets(); return presetNames[id] end
 
 ---------------------------------------------------------------------------
@@ -87,6 +93,81 @@ function QPP:ConsDB()
     return c
 end
 
+---------------------------------------------------------------------------
+-- Class reagents: a new character's list starts empty apart from the reagents of its class
+-- (only those for spells it knows, highest rank). Each reagent is offered once: take it off
+-- the list and it stays off. Learning a higher rank later swaps the item on the list for
+-- the new one. Lists from before this existed are left alone.
+---------------------------------------------------------------------------
+local function Known(spellID)
+    if C_SpellBook then
+        if C_SpellBook.IsSpellKnown then
+            local ok, known = pcall(C_SpellBook.IsSpellKnown, spellID)
+            if ok and known == true then return true end
+        end
+        if C_SpellBook.IsSpellInSpellBook and Enum and Enum.SpellBookSpellBank then
+            local ok, known = pcall(C_SpellBook.IsSpellInSpellBook, spellID, Enum.SpellBookSpellBank.Player, false)
+            if ok and known == true then return true end
+        end
+    end
+    if IsPlayerSpell then
+        local ok, known = pcall(IsPlayerSpell, spellID)
+        if ok and known == true then return true end
+    end
+    return false
+end
+
+function QPP:PlayerClass()
+    local _, class = UnitClass("player")
+    if Readable(class) then return class end
+end
+
+function QPP:OfferClassReagents()
+    if not CharKey() then return end
+    local c = self:ConsDB()
+    if c == self.consTemp then return end
+    local class = self:PlayerClass()
+    if not class then return end
+    local groups = self.classReagents and self.classReagents[class] or {}
+    if c.reagentsOffered == nil then
+        c.reagentsOffered = {}
+        if #c.items > 0 then
+            -- a list made before class reagents were added: leave it as it is
+            for _, g in ipairs(groups) do
+                for _, r in ipairs(g.ranks) do c.reagentsOffered[r[1]] = true end
+            end
+            return
+        end
+    end
+    local changed = false
+    for _, g in ipairs(groups) do
+        for i, r in ipairs(g.ranks) do
+            local known = false
+            for _, spellID in ipairs(r[3]) do
+                if Known(spellID) then known = true; break end
+            end
+            if known then
+                local id = r[1]
+                if not c.reagentsOffered[id] and self:ConsumableExists(id) then
+                    c.reagentsOffered[id] = true
+                    if not self:FindConsumable(id) then
+                        -- a lower rank of it on the list: swap that one over, keeping its amount
+                        local swapped = false
+                        for j = i + 1, #g.ranks do
+                            local at = self:FindConsumable(g.ranks[j][1])
+                            if at then c.items[at].id = id; swapped = true; break end
+                        end
+                        if not swapped then table.insert(c.items, { id = id, want = g.want }) end
+                        changed = true
+                    end
+                end
+                break   -- only the highest rank you know
+            end
+        end
+    end
+    if changed then self:RefreshConsumables() end
+end
+
 function QPP:ConsOption(key)
     local o = self.db.consOptions
     if o and o[key] ~= nil then return o[key] end
@@ -111,17 +192,88 @@ function QPP:FindConsumable(id)
     end
 end
 
+-- Jujus: the mats of each quest, and which jujus use a mat
+local matParents = {}
+for parentID, q in pairs(QPP.questMats or {}) do
+    for _, m in ipairs(q.mats) do
+        matParents[m[1]] = matParents[m[1]] or {}
+        table.insert(matParents[m[1]], parentID)
+    end
+end
+
 function QPP:AddConsumable(id, want)
     if not id or self:FindConsumable(id) then return false end
-    table.insert(self:GetConsumables(), { id = id, want = math.max(0, want or 1) })
+    local items = self:GetConsumables()
+    table.insert(items, { id = id, want = math.max(0, want or 1) })
+    -- a juju: its quest mats come along (their amounts follow the juju's)
+    local q = self.questMats and self.questMats[id]
+    if q then
+        for _, m in ipairs(q.mats) do
+            if not self:FindConsumable(m[1]) then table.insert(items, { id = m[1], want = 0, auto = true }) end
+        end
+    end
     self:RefreshConsumables()
     return true
 end
 
 function QPP:RemoveConsumable(id)
+    local items = self:GetConsumables()
     local i = self:FindConsumable(id)
-    if i then table.remove(self:GetConsumables(), i) end
+    if i then table.remove(items, i) end
+    -- a juju: mats that came with it go too, unless another juju on the list still uses them
+    local q = self.questMats and self.questMats[id]
+    if q then
+        for _, m in ipairs(q.mats) do
+            local at = self:FindConsumable(m[1])
+            if at and items[at].auto and not self:MatLinked(m[1]) then table.remove(items, at) end
+        end
+    end
     self:RefreshConsumables()
+end
+
+-- Mats: true when a juju on the list uses this item
+function QPP:MatLinked(id)
+    for _, parentID in ipairs(matParents[id] or {}) do
+        if self:FindConsumable(parentID) then return true end
+    end
+    return false
+end
+
+-- Mats: what each is for, for the tooltip ("3 for 3 Juju Might (Witch Doctor Mau'ari, ...)")
+function QPP:MatUses(id)
+    local lines = {}
+    for _, parentID in ipairs(matParents[id] or {}) do
+        local q = self.questMats[parentID]
+        for _, m in ipairs(q.mats) do
+            if m[1] == id then
+                lines[#lines + 1] = ("%d for %d %s (%s)"):format(m[2], q.gives, (self:ConsumableInfo(parentID)), q.from)
+            end
+        end
+    end
+    return lines
+end
+
+-- Mats: how many the jujus on the list still need (enough turn-ins for what's missing),
+-- and the lines for the tooltip. nil when no juju on the list uses it.
+function QPP:MatWant(id)
+    local total, lines, linked = 0, {}, false
+    for _, parentID in ipairs(matParents[id] or {}) do
+        local i = self:FindConsumable(parentID)
+        if i then
+            linked = true
+            local q = self.questMats[parentID]
+            local missing = self:ConsumableNeed(self:GetConsumables()[i])
+            local turnIns = math.ceil(missing / q.gives)
+            for _, m in ipairs(q.mats) do
+                if m[1] == id and turnIns > 0 then
+                    total = total + turnIns * m[2]
+                    lines[#lines + 1] = ("%s: %d turn-in(s) x %d"):format((self:ConsumableInfo(parentID)), turnIns, m[2])
+                end
+            end
+        end
+    end
+    if not linked then return nil end
+    return total, lines
 end
 
 ---------------------------------------------------------------------------
@@ -163,7 +315,6 @@ function QPP:ConsumableSection(entry)
     if name:find(" oil") or name:find("sharpening stone") or name:find("weightstone") then return "weapon" end
     if name:find("protection potion") then return "protection" end
     if name:find("potion") then return "potions" end
-    if name:find("juju") then return "juju" end
     return "other"
 end
 
@@ -251,6 +402,189 @@ function QPP:ConsumableExists(id)
 end
 
 ---------------------------------------------------------------------------
+-- Profession requirements: most explosives need Engineering to use. The item's tooltip says
+-- so ("Requires Engineering (260)"); where it doesn't (or hasn't loaded yet), the ready-made
+-- list's number counts.
+---------------------------------------------------------------------------
+local ENGINEERING = 202   -- skill line
+local reqCache = {}       -- [id] = { name, level } / false (needs nothing)
+
+local reqPatterns
+local function ReqPatterns()
+    if reqPatterns then return reqPatterns end
+    reqPatterns = {}
+    local fmt = type(ITEM_MIN_SKILL) == "string" and ITEM_MIN_SKILL or nil
+    if fmt and fmt:find("%%s") and fmt:find("%%d") and fmt:find("%%s") < fmt:find("%%d") then
+        local p = fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1")
+        p = p:gsub("%%s", "(.-)"):gsub("%%d", "(%%d+)")
+        reqPatterns[#reqPatterns + 1] = "^" .. p .. "$"
+    end
+    reqPatterns[#reqPatterns + 1] = "^Requires (.-) %((%d+)%)$"
+    return reqPatterns
+end
+
+-- { skill name, level } the item needs, false when it needs no profession, nil = not known yet
+function QPP:ItemSkillReq(id)
+    local cached = reqCache[id]
+    if cached ~= nil then return cached end
+    if not (C_TooltipInfo and C_TooltipInfo.GetItemByID) then return nil end
+    local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)
+    if not Readable(name) then
+        if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+        return nil
+    end
+    local ok, data = pcall(C_TooltipInfo.GetItemByID, id)
+    if not ok or not data or not data.lines then return nil end
+    for _, line in ipairs(data.lines) do
+        if TooltipUtil and TooltipUtil.SurfaceArgs and line.leftText == nil then pcall(TooltipUtil.SurfaceArgs, line) end
+        local text = line.leftText
+        if type(text) == "string" and Readable(text) then
+            text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+            for _, p in ipairs(ReqPatterns()) do
+                local skill, level = text:match(p)
+                if skill and tonumber(level) then
+                    reqCache[id] = { skill, tonumber(level) }
+                    return reqCache[id]
+                end
+            end
+        end
+    end
+    reqCache[id] = false
+    return false
+end
+
+-- Your skill in a profession (by name, or by skill line number); nil when you don't have it
+function QPP:ProfessionSkill(which)
+    if not (GetProfessions and GetProfessionInfo) then return nil end
+    local profs = { GetProfessions() }
+    for i = 1, 6 do
+        local index = profs[i]
+        if index then
+            local name, _, rank, _, _, _, line = GetProfessionInfo(index)
+            if (type(which) == "number" and line == which) or (type(which) == "string" and name == which) then
+                return rank or 0
+            end
+        end
+    end
+    return nil
+end
+
+-- Can you use it? true / false, and what it needs ("Engineering (260)") when it needs something.
+-- Unknown (not loaded yet, or the game won't say): true.
+function QPP:CanUseItem(id)
+    local req = self:ItemSkillReq(id)
+    if req then
+        local have = self:ProfessionSkill(req[1])
+        return have ~= nil and have >= req[2], ("%s (%d)"):format(req[1], req[2]), have
+    end
+    -- not loaded yet, or its tooltip doesn't say: the ready-made list's number
+    LoadPresets()
+    local level = presetEngineering[id]
+    if level then
+        local have = self:ProfessionSkill(ENGINEERING)
+        return have ~= nil and have >= level, ("Engineering (%d)"):format(level), have
+    end
+    return true
+end
+
+-- ask for the engineering items' details early, so the ready-made list knows what you can use
+function QPP:PreloadEngineering()
+    if not (C_Item and C_Item.RequestLoadItemDataByID) then return end
+    for _, cat in ipairs(self.consumablePresets) do
+        if cat.section == "engineering" then
+            for _, item in ipairs(cat.items) do pcall(C_Item.RequestLoadItemDataByID, item[1]) end
+        end
+    end
+end
+
+---------------------------------------------------------------------------
+-- What stacks with what, for the items on your list (QPP.stacking in ConsumableData.lua)
+---------------------------------------------------------------------------
+local GROUP_TEXT = {
+    flask = "one flask at a time",
+    food = "one Well Fed food at a time",
+    rum = "one of the rums and Dire Maul drinks at a time",
+    blasted = "one Blasted Lands buff at a time",
+}
+local STAT_TEXT = {
+    str = "Strength", agi = "Agility", sta = "Stamina", int = "Intellect", spi = "Spirit",
+    ap = "Attack Power", sp = "spell damage", heal = "healing", arcane = "arcane damage",
+    fire = "fire damage", frost = "frost damage", holy = "holy damage", nature = "nature damage",
+    shadow = "shadow damage", mp5 = "mana regeneration", hp5 = "health regeneration",
+    health = "health", armor = "armor", shadowres = "shadow resistance", phys = "damage",
+}
+
+local function ItemLabel(id) return (QPP:ConsumableInfo(id)) end
+
+-- Lines for an item's tooltip, and whether something on your list cancels some of it
+function QPP:StackingNotes(id)
+    local lines, clash = {}, false
+    local me = self.stacking and self.stacking[id]
+    local others = {}
+    for _, e in ipairs(self:GetConsumables()) do
+        if e.id ~= id and not e.skip and self.stacking and self.stacking[e.id] then others[#others + 1] = e.id end
+    end
+    if me then
+        -- one of a group at a time
+        if me.group then
+            local same = {}
+            for _, o in ipairs(others) do
+                if self.stacking[o].group == me.group then same[#same + 1] = ItemLabel(o) end
+            end
+            if #same > 0 then
+                clash = true
+                local what = GROUP_TEXT[me.group] or (me.crit and "one of the crit elixirs at a time")
+                    or "one elixir of this kind at a time"
+                lines[#lines + 1] = ("|cffff9933Only %s: this or %s.|r"):format(what, table.concat(same, ", "))
+            end
+        end
+        -- elixirs and jujus: each stat counts once, the biggest
+        if me.stats then
+            local lost, kept = {}, false
+            for stat, amount in pairs(me.stats) do
+                local beaten, best = nil, 0
+                for _, o in ipairs(others) do
+                    local s = self.stacking[o]
+                    local theirs = s.stats and s.stats[stat]
+                    if theirs and theirs >= amount and theirs > best and s.group ~= me.group then
+                        best = theirs
+                        beaten = ("%s (%s %d)"):format(ItemLabel(o), STAT_TEXT[stat] or stat, theirs)
+                    end
+                end
+                if beaten then lost[#lost + 1] = { stat, beaten } else kept = true end
+            end
+            for _, l in ipairs(lost) do
+                clash = true
+                lines[#lines + 1] = ("|cffff9933Its %s doesn't count next to %s.|r")
+                    :format(STAT_TEXT[l[1]] or l[1], l[2])
+            end
+            if #lost > 0 and not kept and not me.crit then
+                lines[#lines + 1] = "|cffff9933So it adds nothing.|r"
+            end
+            -- raid buffs that replace it
+            for stat, buff in pairs(self.raidBuffOverwrites or {}) do
+                if me.stats[stat] then
+                    lines[#lines + 1] = ("With %s on you, its %s doesn't count."):format(buff, STAT_TEXT[stat])
+                end
+            end
+        end
+    end
+    -- shared cooldowns
+    LoadPresets()
+    local section = presetSections[id]
+    if self.runeCooldown and self.runeCooldown[id] then
+        lines[#lines + 1] = "Shares a 2 min cooldown with the runes, Felwood plants and Thistle Tea (not with potions)."
+    elseif section == "potions" or section == "protection" then
+        lines[#lines + 1] = "Shares the 2 min potion cooldown."
+    elseif section == "engineering" then
+        lines[#lines + 1] = "Shares the 1 min explosives cooldown."
+    end
+    return lines, clash
+end
+
+---------------------------------------------------------------------------
+-- Counting: bags live; bank live when the game knows it, otherwise as last seen
+------------------------------------------------------------------------------------------------------------------------------------------------------
 -- Counting: bags live; bank live when the game knows it, otherwise as last seen
 ---------------------------------------------------------------------------
 local function ItemCount(id, includeBank, includeCharges)
@@ -258,18 +592,65 @@ local function ItemCount(id, includeBank, includeCharges)
     return GetItemCount(id, includeBank, includeCharges) or 0
 end
 
--- bags, bank, remembered (true = bank number is from your last bank visit)
+-- Mail: what's waiting for you in the mailbox, in items. Read from the inbox while the mailbox
+-- is open; otherwise as last seen there, plus what you've won at the auction house since (the
+-- game mails every purchase, and says so in chat: AHBuy.lua passes that on).
+local mailOpen = false
+local function MailDB()
+    local c = QPP:ConsDB()
+    c.mail = c.mail or {}
+    return c.mail
+end
+
+function QPP:IsMailOpen() return mailOpen end
+function QPP:MailSeenAt() return self:ConsDB().mailSeenAt end
+
+local function ScanMail()
+    if not mailOpen or not GetInboxNumItems then return end
+    local counts = {}
+    for i = 1, GetInboxNumItems() or 0 do
+        -- cash on delivery: not yours until you pay, so not counted
+        local ok, _, _, _, _, _, cod, _, hasItem = pcall(GetInboxHeaderInfo, i)
+        if ok and hasItem and (cod or 0) == 0 then
+            for j = 1, ATTACHMENTS_MAX_RECEIVE or 16 do
+                local ok2, _, itemID, _, count = pcall(GetInboxItem, i, j)
+                if ok2 and itemID then counts[itemID] = (counts[itemID] or 0) + (count or 1) end
+            end
+        end
+    end
+    local mail = MailDB()
+    for k in pairs(mail) do mail[k] = nil end
+    for _, e in ipairs(QPP:GetConsumables()) do
+        if counts[e.id] then mail[e.id] = counts[e.id] end
+    end
+    QPP:ConsDB().mailSeenAt = time()
+end
+
+-- Won at the auction house: it's in your mailbox now (Mail, until you take it out).
+-- Only for items on your list; returns true if it was counted.
+function QPP:AddWonToMail(id, count)
+    if not id or not count or count <= 0 or not self:FindConsumable(id) then return false end
+    local mail = MailDB()
+    mail[id] = (mail[id] or 0) + count
+    if mailOpen then C_Timer.After(2, ScanMail) end   -- the inbox has the real number
+    self:RefreshConsumables()
+    return true
+end
+
+-- bags, bank, remembered (true = bank number is from your last bank visit), mail
 function QPP:ConsumableCounts(id)
-    local charged = self:ConsumableCharges(id) > 1   -- counted in charges (uses left)
+    local charges = self:ConsumableCharges(id)
+    local charged = charges > 1   -- counted in charges (uses left)
     local bags = ItemCount(id, false, charged)
     local live = math.max(0, ItemCount(id, true, charged) - bags)
+    local mail = (MailDB()[id] or 0) * charges
     local snapshot = self:ConsDB().bank
     if bankOpen or live > 0 then
         snapshot[id] = live
-        return bags, live, false
+        return bags, live, false, mail
     end
     local seen = snapshot[id] or 0
-    return bags, seen, seen > 0
+    return bags, seen, seen > 0, mail
 end
 
 ---------------------------------------------------------------------------
@@ -285,15 +666,15 @@ function QPP:SetRaidHours(hours)
 end
 
 -- Durations read from an item's own description ("... for 2 hours."), for items that aren't on
--- the ready-made list and haven't been measured in game yet. Only lasting buffs count: under
--- 10 minutes (a potion's 20 seconds, say) is treated as used instantly, so you set its amount.
+-- the ready-made list and haven't been measured in game yet. Only lasting buffs are counted by
+-- raid time: under 10 minutes (a potion's 20 seconds, say) is only shown, and you set the amount.
 local MIN_LASTING = 10
 local UNITS = {
     hour = 60, hours = 60, hr = 60, hrs = 60,
     min = 1, mins = 1, minute = 1, minutes = 1,
     sec = 1 / 60, secs = 1 / 60, second = 1 / 60, seconds = 1 / 60,
 }
-local detecting, noDuration = {}, {}
+local detecting, noDuration, noText = {}, {}, {}   -- noText: no description to read (the list's number counts)
 
 -- the longest time named in a text, in minutes (food: "30 sec" eating, "15 min" well fed)
 local function LongestMinutes(text)
@@ -307,20 +688,25 @@ local function LongestMinutes(text)
 end
 
 local function DetectDuration(id)
-    if detecting[id] or noDuration[id] or not (C_Item and C_Item.GetItemSpell) then return end
+    if detecting[id] or noDuration[id] or noText[id] or not (C_Item and C_Item.GetItemSpell) then return end
     detecting[id] = true
     local function Read(spellID)
         local desc = C_Spell and C_Spell.GetSpellDescription and C_Spell.GetSpellDescription(spellID)
         if type(desc) ~= "string" or desc == "" then return false end
         detecting[id] = nil
         local minutes = LongestMinutes(desc)
+        QPP.db.consShort = QPP.db.consShort or {}
         if minutes and minutes >= MIN_LASTING then
             QPP.db.consDetected = QPP.db.consDetected or {}
             QPP.db.consDetected[id] = math.floor(minutes + 0.5)
-            QPP:RefreshConsumables()
+            QPP.db.consShort[id] = nil
         else
-            noDuration[id] = true   -- instant (asked again next session)
+            -- a short effect (shown only) or none at all (asked again next session)
+            local seconds = minutes and math.floor(minutes * 60 + 0.5)
+            QPP.db.consShort[id] = (seconds and seconds > 0) and seconds or nil
+            noDuration[id] = true
         end
+        QPP:RefreshConsumables()
         return true
     end
     local function WithItem()
@@ -329,7 +715,7 @@ local function DetectDuration(id)
         if Read(spellID) then return end
         if Spell and Spell.CreateFromSpellID then
             Spell:CreateFromSpellID(spellID):ContinueOnSpellLoad(function()
-                if not Read(spellID) then detecting[id] = nil; noDuration[id] = true end
+                if not Read(spellID) then detecting[id] = nil; noText[id] = true end
             end)
         else
             detecting[id] = nil
@@ -342,17 +728,51 @@ local function DetectDuration(id)
     end
 end
 
--- Buff duration in minutes; nil = instant. Second: measured in game. Third: where it came from
--- ("measured", "list" = the ready-made list's classic duration, "description" = the item's text)
+-- Buff duration in minutes, for counting by raid time; nil = instant or short (under 10
+-- minutes). Second: measured in game. Third: where it came from ("measured", "list" =
+-- the ready-made list's number, which is Forever's own spell data, "description" = the item's
+-- own text, for items not on the list).
+-- Order: measured, then the list, then the description. The description comes last because
+-- it can name other times than the buff's own (it once gave flasks 4 hours instead of 2).
 function QPP:ConsumableDuration(id)
+    -- durations read from descriptions before the list came first: read again, once
+    if self.db.consDetectedVersion ~= 2 then
+        self.db.consDetected, self.db.consDetectedVersion = nil, 2
+    end
     local learned = self.db.consDurations and self.db.consDurations[id]
-    if learned then return learned, true, "measured" end
+    if learned and learned >= MIN_LASTING then return learned, true, "measured" end
+    if learned then return nil, false, nil end   -- measured, and too short to count by raid time
     LoadPresets()
-    if presetNames[id] then return presetDurations[id], false, presetDurations[id] and "list" or nil end
+    local listed = presetDurations[id]
+    if listed then
+        if listed >= MIN_LASTING then return listed, false, "list" end
+        return nil, false, nil   -- short: shown, not counted by raid time
+    end
     local detected = self.db.consDetected and self.db.consDetected[id]
     if detected then return detected, false, "description" end
+    if noDuration[id] then return nil, false, nil end   -- its description names no lasting buff
     DetectDuration(id)
+    -- the item may have been loaded already, and its description read just now
+    detected = self.db.consDetected and self.db.consDetected[id]
+    if detected then return detected, false, "description" end
     return nil, false, nil
+end
+
+-- What the Lasts column shows, in seconds: the lasting buff above, or a short one (under 10
+-- minutes, not counted by raid time). nil = no duration at all. Second: true for a lasting
+-- buff. Third: where it came from ("measured", "description", "list").
+function QPP:ConsumableShownDuration(id)
+    local minutes, _, source = self:ConsumableDuration(id)
+    if minutes then return minutes * 60, true, source end
+    local measured = self.db.consShortMeasured and self.db.consShortMeasured[id]
+    if measured then return measured, false, "measured" end
+    local learned = self.db.consDurations and self.db.consDurations[id]   -- measured before short ones were kept apart
+    if learned then return learned * 60, false, "measured" end
+    local listed = presetDurations[id]
+    if listed then return listed * 60, false, "list" end
+    local read = self.db.consShort and self.db.consShort[id]
+    if read then return read, false, "description" end
+    return nil
 end
 
 -- Raid time on/off for the whole list. Off = every item uses the amount you type.
@@ -383,11 +803,14 @@ function QPP:SetConsumableByTime(id, on)
     self:RefreshConsumables()
 end
 
--- How many you want: raid time / duration (rounded up), or the fixed amount
+-- How many you want: raid time / duration (rounded up), what your jujus need (mats), or the
+-- fixed amount
 function QPP:ConsumableWant(entry)
+    local matWant = self:MatWant(entry.id)
+    if matWant then return matWant end
     if self:ConsumableByTime(entry) then
         local minutes = self:ConsumableDuration(entry.id)
-        return math.ceil(self:GetRaidHours() * 60 / minutes - 0.0001)
+        if minutes and minutes > 0 then return math.ceil(self:GetRaidHours() * 60 / minutes - 0.0001) end
     end
     return entry.want
 end
@@ -399,12 +822,27 @@ function QPP:SetConsumableSkip(id, skip)
     self:RefreshConsumables()
 end
 
+-- Soulbound (binds when picked up, or a quest item): never on the auction house, so these
+-- are counted as missing but not bought (you farm them). False until the item has loaded.
+function QPP:ConsumableSoulbound(id)
+    local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    local ok, bindType = pcall(function() return select(14, getInfo(id)) end)
+    return ok and (bindType == 1 or bindType == 4) or false
+end
+
+-- What to buy at the auction house: the Need, except for soulbound items
+function QPP:ConsumableBuyNeed(entry)
+    if self:ConsumableSoulbound(entry.id) then return 0 end
+    return (self:ConsumableNeed(entry))
+end
+
+-- need, bags, bank, want, mail. What's in your mail counts as had (you'll take it out).
 function QPP:ConsumableNeed(entry)
-    local bags, bank = self:ConsumableCounts(entry.id)
+    local bags, bank, _, mail = self:ConsumableCounts(entry.id)
     local want = self:ConsumableWant(entry)
-    if entry.skip then return 0, bags, bank, want end
-    -- with charges, bags, bank and want are in charges; what to buy is in items
-    return math.ceil(math.max(0, want - bags - bank) / self:ConsumableCharges(entry.id)), bags, bank, want
+    if entry.skip then return 0, bags, bank, want, mail end
+    -- with charges, bags, bank, mail and want are in charges; what to buy is in items
+    return math.ceil(math.max(0, want - bags - bank - mail) / self:ConsumableCharges(entry.id)), bags, bank, want, mail
 end
 
 -- Learn real durations: when one of your items' buffs is on you out of combat, read how long it lasts
@@ -422,11 +860,22 @@ local function LearnDurations()
             local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, spellID)
             if ok and type(aura) == "table" and not (issecretvalue and issecretvalue(aura.duration))
                 and type(aura.duration) == "number" and aura.duration > 0 then
-                QPP.db.consDurations = QPP.db.consDurations or {}
-                local minutes = math.floor(aura.duration / 60 + 0.5)
-                if minutes > 0 and QPP.db.consDurations[e.id] ~= minutes then
-                    QPP.db.consDurations[e.id] = minutes
-                    QPP:RefreshConsumables()
+                if aura.duration >= MIN_LASTING * 60 then
+                    QPP.db.consDurations = QPP.db.consDurations or {}
+                    local minutes = math.floor(aura.duration / 60 + 0.5)
+                    if QPP.db.consDurations[e.id] ~= minutes then
+                        QPP.db.consDurations[e.id] = minutes
+                        QPP:RefreshConsumables()
+                    end
+                else
+                    -- a short buff: shown, never counted by raid time
+                    QPP.db.consShortMeasured = QPP.db.consShortMeasured or {}
+                    local seconds = math.floor(aura.duration + 0.5)
+                    if QPP.db.consDurations then QPP.db.consDurations[e.id] = nil end
+                    if QPP.db.consShortMeasured[e.id] ~= seconds then
+                        QPP.db.consShortMeasured[e.id] = seconds
+                        QPP:RefreshConsumables()
+                    end
                 end
             end
         end
@@ -449,8 +898,9 @@ function QPP:IsBankOpen() return bankOpen end
 
 ---------------------------------------------------------------------------
 -- Moving between bank and bags (at the bank)
---   "out": bank to bags: what each item still needs to reach your Want (the yellow numbers)
---   "in":  bags to bank: everything on your list (extrasOnly = just what's above your Want)
+--   "out": bank to bags: what each item still needs to reach your Want, which follows your raid
+--          time (the yellow numbers); with all = true, everything on your list that's in the bank
+--   "in":  bags to bank: everything on your list
 -- Room is checked first (partial stacks, then free slots), and again on every move. One move
 -- at a time: the next waits until the game has finished the last one.
 ---------------------------------------------------------------------------
@@ -528,15 +978,44 @@ end
 
 -- Charges per item (oils and the like): each charge is one use, lasting the item's duration,
 -- like one potion. Items with charges are counted in charges (bags, bank, want); Need stays in
--- items to buy. The number comes from the tooltips of the copies you carry (and in your bank
--- while it's open), else from the item's own tooltip; the highest seen is kept.
--- 1 = no charges.
+-- items to buy. 1 = no charges. The highest number seen is kept.
+-- Where it comes from, first that works:
+--   1. what you carry: the game counts uses and items separately (uses / items = charges;
+--      a copy that's partly used makes it lower, so the highest seen is kept)
+--   2. the tooltips of the copies you carry (and in your bank while it's open)
+--   3. the item's own tooltip, for things you don't have yet
 local chargesChecked = {}
+local tipRead = {}   -- tooltips read this session: [id] = { bag = true, item = true }
+
+-- The game's own "%d Charges" line, made into patterns that must match a whole tooltip line
+-- (so a description's numbers never count); plus plain English as a fallback.
+local chargePatterns
+local function ChargePatterns()
+    if chargePatterns then return chargePatterns end
+    chargePatterns = {}
+    local fmt = type(ITEM_SPELL_CHARGES) == "string" and ITEM_SPELL_CHARGES or nil
+    if fmt and fmt:find("%%d") then
+        -- "|4Charge:Charges;": one pattern with each form
+        local single, plural = fmt:match("|4([^:;]*):([^;]*);")
+        for _, word in ipairs(single and { single, plural } or { false }) do
+            local text = word and fmt:gsub("|4[^;]*;", word) or fmt
+            local p = text:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1")
+            p = p:gsub("%%d", "(%%d+)")
+            chargePatterns[#chargePatterns + 1] = "^%s*" .. p:lower() .. "%s*$"
+        end
+    end
+    chargePatterns[#chargePatterns + 1] = "^%s*(%d+)%s+charges?%s*$"
+    chargePatterns[#chargePatterns + 1] = "^%s*charges?%s*:%s*(%d+)%s*$"
+    return chargePatterns
+end
 
 local function ChargesInText(text)
-    if type(text) ~= "string" then return nil end
+    if type(text) ~= "string" or (issecretvalue and issecretvalue(text)) then return nil end
     text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):lower()
-    return tonumber(text:match("(%d+)%s*charges?"))
+    for _, p in ipairs(ChargePatterns()) do
+        local n = tonumber(text:match(p))
+        if n then return n end
+    end
 end
 
 local function ChargesInTooltip(data)
@@ -550,7 +1029,7 @@ end
 
 -- the classic way: a hidden tooltip of our own, read line by line
 local scanTip
-local function ChargesFromScanTooltip(id)
+local function ScanTip()
     if not scanTip then
         local ok, tip = pcall(CreateFrame, "GameTooltip", "QuintasRaidConsumablesScanTip", nil, "GameTooltipTemplate")
         if not ok then return nil end
@@ -558,14 +1037,34 @@ local function ChargesFromScanTooltip(id)
     end
     scanTip:SetOwner(WorldFrame, "ANCHOR_NONE")
     scanTip:ClearLines()
-    if not pcall(scanTip.SetItemByID, scanTip, id) then return nil end
-    for i = 1, scanTip:NumLines() do
+    return scanTip
+end
+
+local function ScanTipLines(tip)
+    local lines = {}
+    for i = 1, tip:NumLines() do
         local left = _G["QuintasRaidConsumablesScanTipTextLeft" .. i]
         local right = _G["QuintasRaidConsumablesScanTipTextRight" .. i]
-        local n = ChargesInText(left and left:GetText()) or ChargesInText(right and right:GetText())
-        if n then scanTip:Hide(); return n end
+        lines[#lines + 1] = { left and left:GetText(), right and right:GetText() }
     end
-    scanTip:Hide()
+    tip:Hide()
+    return lines
+end
+
+local function ChargesInLines(lines)
+    for _, l in ipairs(lines) do
+        local n = ChargesInText(l[1]) or ChargesInText(l[2])
+        if n then return n end
+    end
+end
+
+local function ChargesFromScanTooltip(id, bag, slot)
+    local tip = ScanTip()
+    if not tip then return nil end
+    local ok
+    if bag then ok = pcall(tip.SetBagItem, tip, bag, slot) else ok = pcall(tip.SetItemByID, tip, id) end
+    if not ok then tip:Hide(); return nil end
+    return ChargesInLines(ScanTipLines(tip))
 end
 
 local function KeepCharges(id, n)
@@ -576,36 +1075,105 @@ local function KeepCharges(id, n)
     return true
 end
 
+-- uses / items of what you have (bags, plus the bank while it's open)
+local function ChargesFromCounts(id)
+    local items = ItemCount(id, bankOpen, false)
+    if items <= 0 then return nil end
+    local uses = ItemCount(id, bankOpen, true)
+    if uses > items then return math.ceil(uses / items) end
+end
+
+-- Only weapon buffs (oils, stones, poisons, imbue scrolls) can have charges
+local function MayHaveCharges(id)
+    LoadPresets()
+    if presetSections[id] then return presetSections[id] == "weapon" end
+    local i = QPP:FindConsumable(id)
+    local entry = i and QPP:GetConsumables()[i]
+    if entry then return QPP:ConsumableSection(entry) == "weapon" end
+    return false
+end
+
 function QPP:ConsumableCharges(id)
+    -- 1.1.0 test builds read numbers out of descriptions as charges: forget those once
+    if not self.db.consChargesChecked then
+        self.db.consCharges, self.db.consChargesChecked = nil, true
+    end
+    if not MayHaveCharges(id) then return 1 end
     local saved = self.db.consCharges and self.db.consCharges[id]
     local now = GetTime()
     if chargesChecked[id] and now - chargesChecked[id] < 10 then return saved or 1 end
     chargesChecked[id] = now
-    if C_TooltipInfo then
-        local found = false
-        -- the copies you have
-        if C_TooltipInfo.GetBagItem then
-            local bags = PlayerBags()
-            if bankOpen then for _, bag in ipairs(BankBags()) do bags[#bags + 1] = bag end end
-            EachSlot(bags, function(bag, slot, info)
-                if info and info.itemID == id then
+    local found = KeepCharges(id, ChargesFromCounts(id))
+    -- tooltips: once a session each (the counts above are checked every time)
+    local read = tipRead[id] or {}
+    tipRead[id] = read
+    -- a copy you have
+    if not read.bag then
+        local bags = PlayerBags()
+        if bankOpen then for _, bag in ipairs(BankBags()) do bags[#bags + 1] = bag end end
+        EachSlot(bags, function(bag, slot, info)
+            if info and info.itemID == id then
+                read.bag = true
+                local n
+                if C_TooltipInfo and C_TooltipInfo.GetBagItem then
                     local ok, data = pcall(C_TooltipInfo.GetBagItem, bag, slot)
-                    if ok and KeepCharges(id, ChargesInTooltip(data)) then found = true end
+                    n = ok and ChargesInTooltip(data) or nil
                 end
-            end)
-        end
-        -- the item itself (may need loading first)
-        if C_TooltipInfo.GetItemByID then
-            local function Read()
-                local ok, data = pcall(C_TooltipInfo.GetItemByID, id)
-                local n = ok and ChargesInTooltip(data) or ChargesFromScanTooltip(id)
-                if KeepCharges(id, n) then QPP:RefreshConsumables() end
+                n = n or ChargesFromScanTooltip(id, bag, slot)
+                if KeepCharges(id, n) then found = true end
+                return true   -- one copy is enough
             end
-            if Item and Item.CreateFromItemID then Item:CreateFromItemID(id):ContinueOnItemLoad(Read) else Read() end
-        end
-        if found then QPP:RefreshConsumables() end
+        end)
     end
+    -- the item itself, for things you don't have (may need loading first)
+    if not read.item then
+        read.item = true
+        local function Read()
+            local n
+            if C_TooltipInfo and C_TooltipInfo.GetItemByID then
+                local ok, data = pcall(C_TooltipInfo.GetItemByID, id)
+                n = ok and ChargesInTooltip(data) or nil
+            end
+            n = n or ChargesFromScanTooltip(id)
+            if KeepCharges(id, n) then QPP:RefreshConsumables() end
+        end
+        if Item and Item.CreateFromItemID then Item:CreateFromItemID(id):ContinueOnItemLoad(Read) else Read() end
+    end
+    if found then QPP:RefreshConsumables() end
     return (self.db.consCharges and self.db.consCharges[id]) or 1
+end
+
+-- For /qrc check: what the game says about an item's charges, every way we ask
+function QPP:ChargesReport(id)
+    local r = {
+        items = ItemCount(id, bankOpen, false), uses = ItemCount(id, bankOpen, true),
+        fromCounts = ChargesFromCounts(id), saved = self.db.consCharges and self.db.consCharges[id],
+    }
+    EachSlot(PlayerBags(), function(bag, slot, info)
+        if info and info.itemID == id then
+            if C_TooltipInfo and C_TooltipInfo.GetBagItem then
+                local ok, data = pcall(C_TooltipInfo.GetBagItem, bag, slot)
+                if ok and data and data.lines then
+                    r.tooltip = {}
+                    for _, line in ipairs(data.lines) do
+                        if TooltipUtil and TooltipUtil.SurfaceArgs and line.leftText == nil then pcall(TooltipUtil.SurfaceArgs, line) end
+                        local l, rt = line.leftText, line.rightText
+                        if issecretvalue and (issecretvalue(l) or issecretvalue(rt)) then l, rt = "(secret)", nil end
+                        r.tooltip[#r.tooltip + 1] = tostring(l or "") .. (rt and ("  ||  " .. tostring(rt)) or "")
+                    end
+                end
+            end
+            local tip = ScanTip()
+            if tip and pcall(tip.SetBagItem, tip, bag, slot) then
+                r.scanTip = {}
+                for _, l in ipairs(ScanTipLines(tip)) do
+                    r.scanTip[#r.scanTip + 1] = tostring(l[1] or "") .. (l[2] and ("  ||  " .. tostring(l[2])) or "")
+                end
+            end
+            return true
+        end
+    end)
+    return r
 end
 
 -- one pass over some bags: per item, how many and in which stack sizes
@@ -629,7 +1197,7 @@ local function StackRoom(entry, maxStack)
 end
 
 -- What would move, and what won't fit: { tasks, total, short, slotsShort, free, shortNames }
-function QPP:PlanBankMove(direction, extrasOnly)
+function QPP:PlanBankMove(direction, all)
     local bank, bags = BankBags(), PlayerBags()
     local bagIndex, bankIndex = Index(bags), Index(bank)
     local toIndex = direction == "out" and bagIndex or bankIndex
@@ -639,13 +1207,15 @@ function QPP:PlanBankMove(direction, extrasOnly)
         local inBags = bagIndex[e.id] and bagIndex[e.id].count or 0
         local inBank = bankIndex[e.id] and bankIndex[e.id].count or 0
         local amount
-        if direction == "out" then
+        if direction == "out" and all then
+            amount = inBank
+        elseif direction == "out" then
             local charges = self:ConsumableCharges(e.id)
-            local missing = math.max(0, self:ConsumableWant(e) - (charges > 1 and ItemCount(e.id, false, true) or inBags))
+            local inMail = (MailDB()[e.id] or 0) * charges   -- on its way to your bags
+            local missing = math.max(0, self:ConsumableWant(e) - (charges > 1 and ItemCount(e.id, false, true) or inBags) - inMail)
             amount = e.skip and 0 or math.min(inBank, math.ceil(missing / charges))
         else
-            local keep = math.ceil(self:ConsumableWant(e) / self:ConsumableCharges(e.id))   -- in items
-            amount = extrasOnly and math.max(0, inBags - keep) or inBags
+            amount = inBags
         end
         if amount > 0 then
             local maxStack = MaxStack(e.id)
@@ -761,14 +1331,17 @@ local function MoveStep()
     if QPP.UpdateBuyBar then QPP:UpdateBuyBar() end
 end
 
-function QPP:StartBankMove(direction, extrasOnly)
+function QPP:StartBankMove(direction, all)
     if not bankOpen then return false, "Open your bank first." end
     if move.active then return false, "Already moving items." end
     if InCombatLockdown() then return false, "Not in combat." end
     if CursorHasItem() then return false, "Put down the item on your cursor first." end
-    local plan = self:PlanBankMove(direction, extrasOnly)
+    local plan = self:PlanBankMove(direction, all)
     if #plan.tasks == 0 then
-        return false, direction == "out" and "Nothing to take out of the bank." or "Nothing to put in the bank."
+        if direction == "out" then
+            return false, all and "Nothing from your list is in the bank." or "Nothing to take out of the bank: your raid needs are covered."
+        end
+        return false, "Nothing from your list is in your bags."
     end
     move.active, move.direction, move.tasks, move.index = true, direction, plan.tasks, 1
     move.moved, move.short, move.pending, move.result, move.total = 0, {}, nil, nil, plan.total
@@ -809,7 +1382,7 @@ function QPP:CreateConsumableShoppingList()
     end
     local terms, notLoaded = {}, 0
     for _, e in ipairs(self:GetConsumables()) do
-        local need = self:ConsumableNeed(e)
+        local need = self:ConsumableBuyNeed(e)
         if need > 0 then
             local name, _, _, loaded = self:ConsumableInfo(e.id)
             if loaded then
@@ -833,6 +1406,57 @@ function QPP:CreateConsumableShoppingList()
 end
 
 ---------------------------------------------------------------------------
+-- /qrc check: what the game says about every item on the ready-made list and your list
+-- (exists, name, its buff and how long, charges), saved in the addon's saved settings
+-- (checkReport) for looking into problems. /reload afterwards writes it to disk.
+---------------------------------------------------------------------------
+local EXTRA_CHECK = { 13460, 3825, 20079, 20452, 21023, 20520, 287973, 287974, 287978, 287979, 287980 }
+
+function QPP:RunCheck()
+    local ids, seen = {}, {}
+    local function Add(id) if id and not seen[id] then seen[id] = true; ids[#ids + 1] = id end end
+    for _, cat in ipairs(self.consumablePresets) do for _, item in ipairs(cat.items) do Add(item[1]) end end
+    for _, e in ipairs(self:GetConsumables()) do Add(e.id) end
+    for _, id in ipairs(EXTRA_CHECK) do Add(id) end
+    for _, id in ipairs(ids) do
+        if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+    end
+    self:Print(("Checking %d items..."):format(#ids))
+    C_Timer.After(3, function()
+        LoadPresets()
+        local onList = {}
+        for _, e in ipairs(self:GetConsumables()) do onList[e.id] = true end
+        local report = { time = date("%Y-%m-%d %H:%M:%S"), build = table.concat({ GetBuildInfo() }, " "),
+                         class = self:PlayerClass(), items = {} }
+        local missing = 0
+        for _, id in ipairs(ids) do
+            local r = { id = id, exists = self:ConsumableExists(id), onList = onList[id] or nil }
+            local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+            local ok, name, _, _, _, _, itemType, subType = pcall(getInfo, id)
+            if ok then r.name, r.type, r.subType = name, itemType, subType end
+            local okSpell, spellName, spellID = pcall(C_Item.GetItemSpell, id)
+            if okSpell and spellID then
+                r.spell = spellID .. " " .. tostring(spellName)
+                local desc = C_Spell and C_Spell.GetSpellDescription and C_Spell.GetSpellDescription(spellID)
+                if type(desc) == "string" and not (issecretvalue and issecretvalue(desc)) then r.desc = desc end
+            end
+            local seconds, lasting, from = self:ConsumableShownDuration(id)
+            r.duration = seconds and (("%d sec, %s%s"):format(seconds, tostring(from), lasting and "" or ", short"))
+                or "none"
+            r.bags, r.uses = ItemCount(id, false, false), ItemCount(id, false, true)
+            if r.bags > 0 and (onList[id] or presetSections[id] == "weapon") then
+                r.charges = self:ChargesReport(id)
+            end
+            if not r.exists then missing = missing + 1 end
+            report.items[#report.items + 1] = r
+        end
+        self.db.checkReport = report
+        self:Print(("Done: %d items, %d the game doesn't know. Type /reload so it's saved to disk."):format(#ids, missing))
+    end)
+end
+QPP.commands.check = function() QPP:RunCheck() end
+
+---------------------------------------------------------------------------
 -- Events
 ---------------------------------------------------------------------------
 local refreshQueued = false
@@ -848,11 +1472,25 @@ end
 local events = CreateFrame("Frame")
 events:RegisterUnitEvent("UNIT_AURA", "player")
 for _, ev in ipairs({ "PLAYER_REGEN_ENABLED", "BAG_UPDATE_DELAYED", "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED",
-                      "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "GET_ITEM_INFO_RECEIVED" }) do
+                      "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "GET_ITEM_INFO_RECEIVED",
+                      "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED",
+                      "PLAYER_ENTERING_WORLD", "SPELLS_CHANGED" }) do
     pcall(events.RegisterEvent, events, ev)
 end
-local learnQueued = false
+local learnQueued, reagentsQueued = false, false
 events:SetScript("OnEvent", function(_, event, unit)
+    if event == "PLAYER_ENTERING_WORLD" or event == "SPELLS_CHANGED" then
+        -- class reagents, once the spellbook has settled
+        if reagentsQueued then return end
+        reagentsQueued = true
+        C_Timer.After(3, function()
+            reagentsQueued = false
+            local ok, err = pcall(QPP.OfferClassReagents, QPP)
+            if not ok then QPP.reagentError = tostring(err) end
+            pcall(QPP.PreloadEngineering, QPP)
+        end)
+        return
+    end
     if event == "UNIT_AURA" or event == "PLAYER_REGEN_ENABLED" then
         if (event == "UNIT_AURA" and unit ~= "player") or learnQueued then return end
         learnQueued = true
@@ -874,8 +1512,17 @@ events:SetScript("OnEvent", function(_, event, unit)
     elseif event == "AUCTION_HOUSE_CLOSED" then
         ahOpen = false
         if QPP.HideConsumablesWindow then QPP:HideConsumablesWindow("ah") end
+    elseif event == "MAIL_SHOW" then
+        mailOpen = true   -- counted once the inbox has loaded (MAIL_INBOX_UPDATE)
+        return
+    elseif event == "MAIL_INBOX_UPDATE" then
+        if not mailOpen then return end
+        ScanMail()
+    elseif event == "MAIL_CLOSED" then
+        mailOpen = false
     elseif (event == "BAG_UPDATE_DELAYED" or event == "PLAYERBANKSLOTS_CHANGED") and bankOpen then
         SnapshotBank()
     end
+    if event == "BAG_UPDATE_DELAYED" and mailOpen then ScanMail() end
     QPP:RefreshConsumables()
 end)

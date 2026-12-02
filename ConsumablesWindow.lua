@@ -6,8 +6,8 @@
 
 local _, QPP = ...
 
-local W, H = 796, 500                          -- starting size
-local MIN_W, MIN_H, MAX_W, MAX_H = 756, 320, 1400, 1100
+local W, H = 842, 500                          -- starting size
+local MIN_W, MIN_H, MAX_W, MAX_H = 802, 320, 1400, 1100
 local ROW_H, HEADER_H = 22, 20
 
 -- Columns. The arrows, icon and name sit on the left; the number columns are
@@ -15,8 +15,8 @@ local ROW_H, HEADER_H = 22, 20
 local COL = {
     skip = 0, move = 22, icon = 50, name = 74,
     remove = -2, buyNow = -24, buyNowW = 62, cost = -92, costW = 88, price = -184, priceW = 88,
-    need = -276, bank = -322, bags = -368, want = -414, numW = 44,
-    lasts = -460, nameRight = -508,
+    need = -276, mail = -322, bank = -368, bags = -414, want = -460, numW = 44,
+    lasts = -506, nameRight = -554,
 }
 
 -- Sorting choices; numbers sort biggest first on the first click
@@ -27,6 +27,7 @@ local SORTS = {
     { key = "want",   label = "Want", numeric = true },
     { key = "bags",   label = "Bags", numeric = true },
     { key = "bank",   label = "Bank", numeric = true },
+    { key = "mail",   label = "Mail", numeric = true },
     { key = "need",   label = "Need", numeric = true },
     { key = "price",  label = "Price", numeric = true },
     { key = "cost",   label = "Cost", numeric = true },
@@ -53,13 +54,32 @@ local function Money(copper)
     return ("%dg %ds %dc"):format(g, s, c)
 end
 
-local function Duration(minutes)
-    if not minutes then return "-" end
-    if minutes >= 60 then
-        local h, m = math.floor(minutes / 60), minutes % 60
+-- seconds -> "2h", "1h30", "15m", "2m30", "20s"
+local function Duration(seconds)
+    if not seconds then return "" end
+    seconds = math.floor(seconds + 0.5)
+    if seconds >= 3600 then
+        local h, m = math.floor(seconds / 3600), math.floor(seconds % 3600 / 60)
         return m > 0 and ("%dh%02d"):format(h, m) or (h .. "h")
+    elseif seconds >= 60 then
+        local m, s = math.floor(seconds / 60), seconds % 60
+        return s > 0 and ("%dm%02d"):format(m, s) or (m .. "m")
     end
-    return minutes .. "m"
+    return seconds .. "s"
+end
+
+-- the same in words, for tooltips: "2 hours", "30 min", "20 sec"
+local function DurationWords(seconds)
+    seconds = math.floor(seconds + 0.5)
+    if seconds >= 3600 and seconds % 3600 == 0 then
+        local h = seconds / 3600
+        return h == 1 and "1 hour" or (h .. " hours")
+    elseif seconds >= 60 and seconds % 60 == 0 then
+        return (seconds / 60) .. " min"
+    elseif seconds >= 60 then
+        return ("%d min %d sec"):format(math.floor(seconds / 60), seconds % 60)
+    end
+    return seconds .. " sec"
 end
 
 local function SectionLabel(key)
@@ -90,6 +110,17 @@ local function ItemName(id)
     local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)
     if not name then name = ((C_Item and C_Item.GetItemInfo) or GetItemInfo)(id) end
     return name
+end
+
+-- "Rogue", "Rogue, Druid": the class names, in the game's language
+local function ClassNames(who)
+    local list = type(who) == "table" and who or { who }
+    local names = {}
+    for _, c in ipairs(list) do
+        names[#names + 1] = (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[c])
+            or (c:sub(1, 1) .. c:sub(2):lower())
+    end
+    return table.concat(names, ", ")
 end
 
 local function Matcher(text)
@@ -224,12 +255,18 @@ end
 local function RowData(e)
     local d = { entry = e, id = e.id }
     d.name, d.quality, d.icon = QPP:ConsumableInfo(e.id)
-    d.need, d.bags, d.bank, d.want = QPP:ConsumableNeed(e)
+    d.need, d.bags, d.bank, d.want, d.mail = QPP:ConsumableNeed(e)
+    d.soulbound = QPP:ConsumableSoulbound(e.id)
+    d.buyNeed = d.soulbound and 0 or d.need   -- soulbound: farmed, not bought
     d.remembered = select(3, QPP:ConsumableCounts(e.id))
     d.byTime = QPP:ConsumableByTime(e)
-    d.lasts = QPP:ConsumableDuration(e.id)
+    d.matWant, d.matLines = QPP:MatWant(e.id)     -- a juju mat: its amount follows the jujus
+    d.quest = QPP.questMats and QPP.questMats[e.id]
+    -- Lasts: any duration (sorted in minutes); only lasting buffs are counted by raid time
+    d.lastsSec, d.lasting = QPP:ConsumableShownDuration(e.id)
+    d.lasts = d.lastsSec and d.lastsSec / 60 or nil
     d.price, d.age = QPP:ConsumablePrice(e.id)
-    d.cost = d.price and d.price * d.need or nil
+    d.cost = d.price and d.price * d.buyNeed or nil
     d.section = QPP:ConsumableSection(e)
     d.skip = e.skip and true or false
     d.charges = QPP:ConsumableCharges(e.id)
@@ -314,7 +351,7 @@ local function ShowRowMenu(row)
                 if i then QPP:SetConsumableSkip(id, not QPP:GetConsumables()[i].skip) end
             end)
         local i = QPP:FindConsumable(id)
-        local need = i and QPP:ConsumableNeed(QPP:GetConsumables()[i]) or 0
+        local need = i and QPP:ConsumableBuyNeed(QPP:GetConsumables()[i]) or 0
         if need > 0 and QPP:CanBuyHere() then
             root:CreateButton(("Buy %d now"):format(need), function()
                 local ok, message = QPP:StartBuying(id)
@@ -418,18 +455,24 @@ local function ItemRow(i)
     end)
     row.lasts:SetScript("OnEnter", function(self)
         if not row.itemID then return end
-        local minutes, learned, source = QPP:ConsumableDuration(row.itemID)
+        local seconds, lasting, source = QPP:ConsumableShownDuration(row.itemID)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        if not minutes then
-            GameTooltip:SetText("Used instantly")
-            GameTooltip:AddLine("No lasting buff, so you set the amount yourself in Want. (Buffs under 10 minutes count as instant.)", 1, 1, 1, true)
+        local where = source == "measured" and "Measured in game."
+            or (source == "description" and "Read from the item's description. Use one out of combat and the pack measures it exactly.")
+            or "From Forever's own spell data. Use one out of combat and the pack measures it exactly."
+        if not seconds then
+            GameTooltip:SetText("No duration")
+            GameTooltip:AddLine("Its effect is instant (or the game hasn't sent its description yet), so you set the amount yourself in Want.", 1, 1, 1, true)
+        elseif not lasting then
+            GameTooltip:SetText(("Lasts %s"):format(DurationWords(seconds)))
+            GameTooltip:AddLine(where, 1, 1, 1, true)
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine("Under 10 minutes, so it isn't counted by raid time: you set the amount yourself in Want.", 1, 1, 1, true)
         else
             local i = QPP:FindConsumable(row.itemID)
             local byTime = i and QPP:ConsumableByTime(QPP:GetConsumables()[i])
-            GameTooltip:SetText(("Lasts %s"):format(Duration(minutes)))
-            GameTooltip:AddLine(learned and "Measured in game." or
-                (source == "description" and "Read from the item's description. Use one out of combat and the pack measures it exactly.")
-                or "Classic duration. Use one out of combat and the pack measures the real one.", 1, 1, 1, true)
+            GameTooltip:SetText(("Lasts %s"):format(DurationWords(seconds)))
+            GameTooltip:AddLine(where, 1, 1, 1, true)
             GameTooltip:AddLine(" ")
             if not QPP:UsesRaidTime() then
                 GameTooltip:AddLine("Raid time is off (top of the window), so you set the amount yourself.", 1, 1, 1, true)
@@ -460,6 +503,7 @@ local function ItemRow(i)
 
     row.bags = Cell(row, COL.bags)
     row.bank = Cell(row, COL.bank)
+    row.mail = Cell(row, COL.mail)
     row.need = Cell(row, COL.need)
     row.price = Cell(row, COL.price, COL.priceW, "RIGHT")
     row.cost = Cell(row, COL.cost, COL.costW, "RIGHT")
@@ -537,10 +581,12 @@ local function RefreshRowBuy(row)
         b:Hide()
         return
     end
-    local label, enabled = ("Buy %d"):format(row.needCount or 0), true
+    -- while a purchase is on its way, nothing else can be bought
+    local label, enabled = ("Buy %d"):format(row.needCount or 0), state ~= "buying"
     if current then
         local item = QPP.ahBuy.queue[QPP.ahBuy.index]
         if BUSY[state] then label, enabled = "...", false
+        elseif state == "unsure" then label = "Look again"
         elseif state == "ready" then
             if item and (item.qty or 0) > 0 then label = ("Buy %d"):format(item.qty)
             else label, enabled = "None", false end
@@ -554,32 +600,39 @@ end
 
 local function FillItemRow(row, d, posInSection, sectionCount, manual, stripe)
     row.itemID = d.id
-    row.needCount, row.skipped = d.need, d.skip
+    row.needCount, row.skipped = d.buyNeed, d.skip
     row.stripe:SetShown(stripe)
     row.up:SetEnabled(manual and posInSection > 1)
     row.down:SetEnabled(manual and posInSection < sectionCount)
 
     row.icon:SetTexture(d.icon)
     local color = d.quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[d.quality]
-    row.name:SetText(color and (color.hex .. d.name .. "|r") or d.name)
+    -- something else on the list cancels some of it: an orange ! after the name
+    local stackNotes, clash = QPP:StackingNotes(d.id)
+    row.name:SetText((color and (color.hex .. d.name .. "|r") or d.name) .. (clash and "  |cffff9933!|r" or ""))
 
-    row.lasts.text:SetText(d.lasts and ((d.byTime and "|cff40d0ff" or "|cff999999") .. Duration(d.lasts) .. "|r")
-        or "|cff666666-|r")
-    row.want:SetEnabled(not d.byTime)
+    -- blue: counted by raid time; grey: shown only (short, or a fixed amount); blank: no duration
+    row.lasts.text:SetText(d.lastsSec and ((d.byTime and "|cff40d0ff" or "|cff999999") .. Duration(d.lastsSec) .. "|r")
+        or "")
+    local worked = d.byTime or d.matWant ~= nil   -- worked out, not typed
+    row.want:SetEnabled(not worked)
     if not row.want:HasFocus() then row.want:SetText(d.want) end
-    row.want:SetTextColor(d.byTime and 0.25 or 1, d.byTime and 0.82 or 1, 1)
+    row.want:SetTextColor(worked and 0.25 or 1, worked and 0.82 or 1, 1)
     -- items with charges are counted in charges: a small "ch" after the number
     local unit = d.charges > 1 and "|cff888888ch|r" or ""
     row.bags:SetText(d.bags .. unit)
 
     -- bank: yellow when some should come out of the bank; ~ = remembered from your last visit
-    local take = d.skip and 0 or math.min(d.bank, math.max(0, d.want - d.bags))
+    -- (what's in your mail is on its way to your bags, so it isn't taken out of the bank)
+    local take = d.skip and 0 or math.min(d.bank, math.max(0, d.want - d.bags - d.mail))
     local bankText = (d.remembered and "~" or "") .. d.bank .. unit
     row.bank:SetText(take > 0 and ("|cffffd100" .. bankText .. "|r") or bankText)
+    -- mail: bought (or sent) and waiting in your mailbox; counts as had
+    row.mail:SetText(d.mail > 0 and ("|cff40d0ff" .. d.mail .. unit .. "|r") or ("|cff666666" .. d.mail .. "|r"))
 
     row.buy:SetChecked(not d.skip)
     local dim = d.skip and 0.4 or 1
-    for _, part in ipairs({ row.icon, row.name, row.lasts, row.want, row.bags, row.bank, row.price, row.cost, row.up, row.down }) do
+    for _, part in ipairs({ row.icon, row.name, row.lasts, row.want, row.bags, row.bank, row.mail, row.price, row.cost, row.up, row.down }) do
         part:SetAlpha(dim)
     end
     if d.skip then
@@ -588,7 +641,7 @@ local function FillItemRow(row, d, posInSection, sectionCount, manual, stripe)
         row.need:SetText(d.need > 0 and ("|cffff5050" .. d.need .. "|r") or "|cff40ff40OK|r")
     end
     row.price:SetText(Money(d.price))
-    row.cost:SetText(d.need > 0 and Money(d.cost) or "")
+    row.cost:SetText(d.soulbound and d.need > 0 and "|cff888888farm|r" or (d.need > 0 and Money(d.cost) or ""))
 
     local tips = {}
     if take > 0 then
@@ -596,15 +649,43 @@ local function FillItemRow(row, d, posInSection, sectionCount, manual, stripe)
             and ("Take %d item(s) out of your bank (%d charges)."):format(math.ceil(take / d.charges), take)
             or ("Take %d out of your bank."):format(take)
     end
-    if d.skip then tips[#tips + 1] = "Skipped: not counted as missing and not bought." end
-    if d.charges > 1 then
-        tips[#tips + 1] = ("Counted in charges: each one has %d, and each charge is one use%s. Want, Bags and Bank are in charges; Need is how many to buy.")
-            :format(d.charges, d.lasts and (" (" .. Duration(d.lasts) .. ")") or "")
+    if d.mail > 0 then
+        tips[#tips + 1] = d.charges > 1
+            and ("In your mail: %d item(s) (%d charges). Counted as yours: take them from a mailbox."):format(d.mail / d.charges, d.mail)
+            or ("In your mail: %d. Counted as yours: take them from a mailbox."):format(d.mail)
     end
-    if d.need > 0 then tips[#tips + 1] = ("Buy %d."):format(d.need) end
+    if d.skip then tips[#tips + 1] = "Skipped: not counted as missing and not bought." end
+    if d.quest then
+        local mats = {}
+        for _, m in ipairs(d.quest.mats) do mats[#mats + 1] = ("%d %s"):format(m[2], (QPP:ConsumableInfo(m[1]))) end
+        tips[#tips + 1] = ("Quest: %s gives %d, from %s. The mats are on your list and follow what's missing here.")
+            :format(table.concat(mats, ", "), d.quest.gives, d.quest.from)
+    end
+    for _, line in ipairs(stackNotes) do tips[#tips + 1] = line end
+    local uses = QPP:MatUses(d.id)
+    if #uses > 0 then tips[#tips + 1] = "Juju quest: " .. table.concat(uses, "; ") .. "." end
+    local onlyFor = QPP:PresetClasses(d.id)
+    if onlyFor and d.section ~= "reagents" then tips[#tips + 1] = ("Only for: %s."):format(ClassNames(onlyFor)) end
+    local usable, needs, have = QPP:CanUseItem(d.id)
+    if not usable then
+        tips[#tips + 1] = have and ("|cffff5050Needs %s: you have %d.|r"):format(needs, have)
+            or ("|cffff5050Needs %s: you can't use it.|r"):format(needs)
+    end
+    if d.matWant then
+        tips[#tips + 1] = #d.matLines > 0 and ("For your jujus: " .. table.concat(d.matLines, "; ") .. ".")
+            or "For your jujus: none needed right now."
+    end
+    if d.charges > 1 then
+        tips[#tips + 1] = ("Counted in charges: each one has %d, and each charge is one use%s. Want, Bags, Bank and Mail are in charges; Need is how many to buy.")
+            :format(d.charges, d.lastsSec and (" (" .. DurationWords(d.lastsSec) .. ")") or "")
+    end
+    if d.soulbound then
+        tips[#tips + 1] = d.need > 0 and ("Soulbound: farm %d more yourself, it can't be bought."):format(d.need)
+            or "Soulbound: it can't be bought, so it's never put in a shopping list."
+    elseif d.need > 0 then tips[#tips + 1] = ("Buy %d."):format(d.need) end
     if d.remembered then tips[#tips + 1] = "Bank count is from your last bank visit." end
     if d.price and d.age and d.age > 0 then tips[#tips + 1] = ("Auctionator price is %d day(s) old."):format(d.age) end
-    if not d.price and QPP:HasAuctionator() then tips[#tips + 1] = "No Auctionator price yet: scan at the auction house." end
+    if not d.price and not d.soulbound and QPP:HasAuctionator() then tips[#tips + 1] = "No Auctionator price yet: scan at the auction house." end
     row.tip = #tips > 0 and table.concat(tips, "\n") or nil
     return d.charges > 1 and math.ceil(take / d.charges) or take   -- in items
 end
@@ -651,18 +732,20 @@ function QPP:UpdateConsumablesWindow()
 
     local manual = self:GetConsSort() == "manual"
     local y, nItem, nHeader = 0, 0, 0
-    local toBuy, totalCost, unpriced, withdraw, count = 0, 0, 0, 0, 0
+    local toBuy, totalCost, unpriced, withdraw, count, toFarm = 0, 0, 0, 0, 0, 0
     for _, sec in ipairs(self.consSections) do
         local list = Sorted(bySection[sec.key])
         if #list > 0 then
-            local secBuy, secCost = 0, 0
+            local secBuy, secCost, secFarm = 0, 0, 0
             for _, d in ipairs(list) do
-                if d.need > 0 then
-                    secBuy = secBuy + d.need
+                if d.buyNeed > 0 then
+                    secBuy = secBuy + d.buyNeed
                     if d.cost then secCost = secCost + d.cost else unpriced = unpriced + 1 end
+                elseif d.soulbound and d.need > 0 and not d.skip then
+                    secFarm = secFarm + d.need
                 end
             end
-            toBuy, totalCost, count = toBuy + secBuy, totalCost + secCost, count + #list
+            toBuy, totalCost, count, toFarm = toBuy + secBuy, totalCost + secCost, count + #list, toFarm + secFarm
 
             nHeader = nHeader + 1
             local h = HeaderRow(nHeader)
@@ -672,8 +755,9 @@ function QPP:UpdateConsumablesWindow()
             h:SetPoint("TOPLEFT", listChild, "TOPLEFT", 0, -y)
             h:SetPoint("RIGHT", listChild, "RIGHT", 0, 0)
             h.text:SetText(("%s %s  |cffaaaaaa(%d)|r"):format(collapsed and "+" or "-", sec.label, #list))
-            h.summary:SetText(secBuy > 0 and ("|cffff5050%d to buy|r  %s"):format(secBuy, Money(secCost))
-                or "|cff40ff40all stocked|r")
+            local farmText = secFarm > 0 and ("|cffffd100%d to farm|r  "):format(secFarm) or ""
+            h.summary:SetText(farmText .. (secBuy > 0 and ("|cffff5050%d to buy|r  %s"):format(secBuy, Money(secCost))
+                or (secFarm > 0 and "" or "|cff40ff40all stocked|r")))
             h:Show()
             y = y + HEADER_H + 2
 
@@ -698,12 +782,15 @@ function QPP:UpdateConsumablesWindow()
 
     if count == 0 then
         totalText:SetText("Your list is empty. Add items above, tick some in the ready-made list, or drag items onto this window.")
-    elseif toBuy == 0 then
+    elseif toBuy == 0 and toFarm == 0 then
         totalText:SetText("|cff40ff40You have everything on your list.|r"
             .. (withdraw > 0 and ("  Take %d item(s) out of your bank (yellow)."):format(withdraw) or ""))
+    elseif toBuy == 0 then
+        totalText:SetText(("Nothing to buy. |cffffd100To farm yourself (soulbound): %d.|r"):format(toFarm))
     else
-        totalText:SetText(("To buy: %d item(s), about %s%s"):format(toBuy, Money(totalCost),
-            unpriced > 0 and ("  |cff888888(+%d without a price)|r"):format(unpriced) or ""))
+        totalText:SetText(("To buy: %d item(s), about %s%s%s"):format(toBuy, Money(totalCost),
+            unpriced > 0 and ("  |cff888888(+%d without a price)|r"):format(unpriced) or "",
+            toFarm > 0 and ("  |cffffd100To farm yourself: %d.|r"):format(toFarm) or ""))
     end
 
     local seen = self:BankSeenAt()
@@ -719,20 +806,52 @@ end
 ---------------------------------------------------------------------------
 -- Window
 ---------------------------------------------------------------------------
+-- The ready-made list: what the game knows of it (anything it says doesn't exist is left
+-- out), with the game's own names. Class reagents: your class's only.
 local function PresetMenu(dropdown)
     dropdown:SetupMenu(function(_, root)
+        local class = QPP:PlayerClass()
+        local function ForClass(who)
+            if not who then return true end
+            if type(who) == "table" then
+                for _, c in ipairs(who) do if c == class then return true end end
+                return false
+            end
+            return who == class
+        end
         for _, cat in ipairs(QPP.consumablePresets) do
-            local sub = root:CreateButton(cat.category)
+            local items = {}
             for _, item in ipairs(cat.items) do
-                local id, name, want = item[1], item[2], item[3]
-                local exists = QPP:ConsumableExists(id)
-                local cb = sub:CreateCheckbox(exists and name or (name .. "  (not on Forever)"),
-                    function() return QPP:FindConsumable(id) ~= nil end,
-                    function()
-                        if QPP:FindConsumable(id) then QPP:RemoveConsumable(id)
-                        else QPP:AddConsumable(id, want) end
-                    end)
-                if not exists then cb:SetEnabled(false) end
+                -- class reagents: yours only (other class items show for everyone, in case you
+                -- buy for someone else); engineering items: only what you can use
+                if (cat.section ~= "reagents" or ForClass(item[5])) and QPP:ConsumableExists(item[1])
+                    and (cat.section ~= "engineering" or QPP:CanUseItem(item[1])) then
+                    items[#items + 1] = item
+                end
+            end
+            if #items > 0 then
+                -- the categories keep their order; the items in each are sorted by name
+                local named = {}
+                for _, item in ipairs(items) do
+                    local label = ItemName(item[1]) or item[2]
+                    -- for one class only (outside the reagents): say which, in grey
+                    if item[5] and cat.section ~= "reagents" then
+                        label = label .. "  |cff888888(" .. ClassNames(item[5]) .. ")|r"
+                    end
+                    named[#named + 1] = { item = item, name = label, sortName = ItemName(item[1]) or item[2] }
+                end
+                table.sort(named, function(a, b) return strlower(a.sortName) < strlower(b.sortName) end)
+                local sub = root:CreateButton(cat.category)
+                for _, n in ipairs(named) do
+                    local item = n.item
+                    local id, want = item[1], item[3]
+                    sub:CreateCheckbox(n.name,
+                        function() return QPP:FindConsumable(id) ~= nil end,
+                        function()
+                            if QPP:FindConsumable(id) then QPP:RemoveConsumable(id)
+                            else QPP:AddConsumable(id, want) end
+                        end)
+                end
             end
         end
     end)
@@ -912,6 +1031,7 @@ local function Build()
     Heading("want", "Want", "RIGHT", COL.want)
     Heading("bags", "Bags", "RIGHT", COL.bags)
     Heading("bank", "Bank", "RIGHT", COL.bank)
+    Heading("mail", "Mail", "RIGHT", COL.mail)
     Heading("need", "Need", "RIGHT", COL.need)
     Heading("price", "Price each", "RIGHT", COL.price, COL.priceW, "RIGHT")
     Heading("cost", "Cost", "RIGHT", COL.cost, COL.costW, "RIGHT")
@@ -963,9 +1083,29 @@ local function Build()
         QPP:Print(message)
     end)
 
+    -- the buff bar: use your buffs and see how long they have left
+    local buffButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    buffButton:SetSize(96, 24)
+    buffButton:SetPoint("RIGHT", listButton, "LEFT", -6, 0)
+    buffButton:SetText("Buff bar")
+    buffButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    buffButton:SetScript("OnClick", function(_, mouse)
+        if mouse == "RightButton" then QPP:OpenBuffBarSettings() else QPP:ToggleBuffBar() end
+    end)
+    buffButton:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText("Buff bar")
+        GameTooltip:AddLine("A button for each item on your list with a lasting buff: click to use it, "
+            .. "and see how long each buff has left so you know when to refresh it.", 1, 1, 1, true)
+        GameTooltip:AddLine(QPP:BuffBarShown() and "Click to hide it." or "Click to show it.", 0.4, 0.8, 1)
+        GameTooltip:AddLine("Right-click: its settings (rows, size, moving it).", 0.4, 0.8, 1)
+        GameTooltip:Show()
+    end)
+    buffButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
     noteText = frame:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
     noteText:SetPoint("BOTTOMLEFT", 16, 18)
-    noteText:SetPoint("RIGHT", listButton, "LEFT", -10, 0)
+    noteText:SetPoint("RIGHT", buffButton, "LEFT", -10, 0)
     noteText:SetJustifyH("LEFT")
 
     -- buy bar: [icon] text ................ [main button] [Skip] [Stop]
@@ -1005,14 +1145,14 @@ local function Build()
             QPP:BuyStep()   -- Buy / Confirm / Try again, straight from this click
         end
     end)
-    -- at the bank: take what's needed out, put extras back
-    local function BankButton(label, width, direction, anchorTo, tipTitle, tip)
+    -- at the bank: take out what your raid time needs, or everything; put it all back
+    local function BankButton(label, width, direction, all, anchorTo, tipTitle, tip)
         local b = CreateFrame("Button", nil, buyBar, "UIPanelButtonTemplate")
         b:SetSize(width, 22)
         b:SetPoint("RIGHT", anchorTo, "LEFT", -4, 0)
         b:SetText(label)
         b:SetScript("OnClick", function()
-            local ok, message = QPP:StartBankMove(direction, direction == "in" and IsShiftKeyDown())
+            local ok, message = QPP:StartBankMove(direction, all)
             if not ok then   -- said in the bar, where you're looking
                 QPP.bankMove.result = "|cffffd100" .. message .. "|r"
                 QPP:UpdateBuyBar()
@@ -1023,16 +1163,22 @@ local function Build()
             GameTooltip:SetText(tipTitle)
             GameTooltip:AddLine(tip, 1, 1, 1, true)
             if self.count then GameTooltip:AddLine(("%d item(s) to move."):format(self.count), 1, 0.82, 0) end
+            if self.short and self.short > 0 then
+                GameTooltip:AddLine(("Not enough room: %d slot(s) short, so some stay where they are."):format(self.short), 1, 0.3, 0.3, true)
+            end
             GameTooltip:Show()
         end)
         b:SetScript("OnLeave", function() GameTooltip:Hide() end)
         b:Hide()
         return b
     end
-    buyBar.put = BankButton("Put in bank", 110, "in", buyBar.stop, "Put in bank",
-        "Puts everything on your list from your bags into the bank.\nShift-click: only what's above your Want.")
-    buyBar.take = BankButton("Take from bank", 120, "out", buyBar.put, "Take from bank",
-        "Takes what each item still needs out of the bank (the yellow numbers in Bank), up to your Want. "
+    buyBar.put = BankButton("Put all in bank", 116, "in", false, buyBar.stop, "Put all in bank",
+        "Puts everything on your list from your bags into the bank.")
+    buyBar.takeAll = BankButton("Take all", 80, "out", true, buyBar.put, "Take all",
+        "Takes everything on your list out of the bank. "
+        .. "Checks your bag space first: whatever doesn't fit stays in the bank.")
+    buyBar.take = BankButton("Take for raid", 110, "out", false, buyBar.takeAll, "Take for raid",
+        "Takes out what each item still needs for your raid time (the yellow numbers in Bank), up to your Want. "
         .. "Checks your bag space first: whatever doesn't fit stays in the bank.")
 
     buyBar.text = buyBar:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
@@ -1059,18 +1205,23 @@ local function UpdateBankBar()
     buyBar.icon:Hide()
     buyBar.stop:SetShown(m.active)
     buyBar.take:Show()
+    buyBar.takeAll:Show()
     buyBar.put:Show()
     buyBar.text:SetPoint("RIGHT", buyBar.take, "LEFT", -6, 0)
     if m.active then
         buyBar.take:Disable()
+        buyBar.takeAll:Disable()
         buyBar.put:Disable()
         buyBar.text:SetText(("%s... %d of %d"):format(m.direction == "out" and "Taking out" or "Putting back",
             m.moved or 0, m.total or 0))
         return
     end
-    local out, back = QPP:PlanBankMove("out"), QPP:PlanBankMove("in")
+    local out, outAll, back = QPP:PlanBankMove("out"), QPP:PlanBankMove("out", true), QPP:PlanBankMove("in")
     buyBar.take:SetEnabled(out.total > 0)
+    buyBar.takeAll:SetEnabled(outAll.total > 0)
     buyBar.put:SetEnabled(back.total > 0)
+    buyBar.take.short, buyBar.takeAll.short, buyBar.put.short = out.slotsShort, outAll.slotsShort, back.slotsShort
+    buyBar.takeAll.count = outAll.total
     -- free slots on each side, and how many each button would fill
     local function Side(label, free, plan, verb)
         local t = ("%s: |cffffffff%d|r free slot%s"):format(label, free, free == 1 and "" or "s")
@@ -1092,6 +1243,7 @@ function QPP:UpdateBuyBar()
     for _, row in ipairs(itemRows) do RefreshRowBuy(row) end
     if self:IsBankOpen() and not self:CanBuyHere() then return UpdateBankBar() end
     buyBar.take:Hide()
+    buyBar.takeAll:Hide()
     buyBar.put:Hide()
     buyBar.main:Show()
     buyBar.text:SetPoint("RIGHT", buyBar.main, "LEFT", -6, 0)
@@ -1110,10 +1262,10 @@ function QPP:UpdateBuyBar()
     elseif b.state == "idle" or b.state == "done" then
         local missing = 0
         for _, e in ipairs(self:GetConsumables()) do
-            if self:ConsumableNeed(e) > 0 then missing = missing + 1 end
+            if self:ConsumableBuyNeed(e) > 0 then missing = missing + 1 end
         end
         if b.state == "done" and b.bought > 0 then
-            text = ("|cff40ff40Bought %d item(s) for %s.|r "):format(b.bought, Money(b.spent))
+            text = ("|cff40ff40Bought %d item(s) for %s: they're in your mail.|r "):format(b.bought, Money(b.spent))
         end
         text = text .. (missing > 0 and ("%d item(s) missing. You'll see and confirm each price."):format(missing)
             or "Nothing missing.")
@@ -1130,6 +1282,10 @@ function QPP:UpdateBuyBar()
             Money(a.price / a.quantity))
         if a.quantity > item.need then
             text = text .. (" |cffffd100you need %d; no smaller stack for sale|r"):format(item.need)
+        elseif a.quantity < item.need then
+            -- sold as separate stacks: one click per stack until you have them all
+            text = text .. (" |cffaaaaaa(%d still missing; these are sold as separate stacks, one click each)|r")
+                :format(item.need)
         end
         local ratio = self:BuyPriceRatio(a.price / a.quantity)
         if ratio and ratio >= self:BuyWarnRatio() then
@@ -1161,8 +1317,12 @@ function QPP:UpdateBuyBar()
         end
         label, enabled = "Confirm purchase", true
     elseif b.state == "buying" then
-        text = progress .. ("Buying %s..."):format(item.name)
+        text = progress .. ("Buying %s... waiting for the auction house to say it went through."):format(item.name)
         label = "Please wait..."
+    elseif b.state == "unsure" then
+        text = progress .. ("|cffffd100No word back on %s.|r If it went through, it's in your mail and the chat says "
+            .. "\"You won an auction\". Look again checks what's still missing first."):format(item.name)
+        label, enabled = "Look again", true
     end
     if b.message and b.state ~= "noanswer" and not (b.state == "ready" and item and (item.qty or 0) <= 0) then text = text .. "  |cffffd100" .. b.message .. "|r" end
     buyBar.text:SetText(text)
@@ -1291,7 +1451,7 @@ local function BuildOptions()
     sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
     sub:SetWidth(560)
     sub:SetJustifyH("LEFT")
-    sub:SetText("Your raid consumables: what's in your bags and bank, what's missing, and an Auctionator shopping list for the rest. The list is per character.")
+    sub:SetText("Your raid consumables: what's in your bags, bank and mail, what's missing, and an Auctionator shopping list for the rest. The list is per character.")
 
     local open = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     open:SetSize(220, 24)
@@ -1337,11 +1497,27 @@ local function BuildOptions()
 
     local hint = panel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
     hint:SetPoint("TOPLEFT", nameBox, "BOTTOMLEFT", -6, -16)
-    hint:SetText("Shortcut: /qrc opens and closes the window")
+    hint:SetText("Shortcuts: /qrc opens and closes the window, /qrc buffs the buff bar")
+
+    -- buff bar: its own page
+    local barHead = UI.Header(panel, "Buff bar")
+    barHead:SetPoint("TOPLEFT", hint, "BOTTOMLEFT", 0, -22)
+    local barShown = UI.Check(panel, "Show the buff bar (click a button to use the item, see how long each buff has left)",
+        function() return QPP:BuffBarShown() end,
+        function(on) QPP:SetBuffBarShown(on) end)
+    barShown:SetPoint("TOPLEFT", barHead, "BOTTOMLEFT", -4, -4)
+    local barMore = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    barMore:SetSize(180, 22)
+    barMore:SetPoint("TOPLEFT", barShown, "BOTTOMLEFT", 4, -4)
+    barMore:SetText("Buff bar settings")
+    barMore:SetScript("OnClick", function() QPP:OpenBuffBarSettings() end)
+    local barHint = panel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    barHint:SetPoint("TOPLEFT", barMore, "BOTTOMLEFT", 0, -4)
+    barHint:SetText("Rows, size, spacing, moving it and more. /qrc buffs shows or hides it.")
 
     -- EllesmereUI look
     local looks = UI.Header(panel, "Look")
-    looks:SetPoint("TOPLEFT", hint, "BOTTOMLEFT", 0, -22)
+    looks:SetPoint("TOPLEFT", barHint, "BOTTOMLEFT", 0, -22)
     local installed = QPP:EUIInstalled()
     local reloadNote
     local eui = UI.Check(panel, "Use EllesmereUI's look (window, buttons, accent colour and font)",
@@ -1387,9 +1563,213 @@ local function BuildOptions()
     QPP:SkinTree(panel)
 end
 
+-- The buff bar's own page (under the addon's settings). The bar shows while it's open, so you
+-- see each change. It scrolls: there's more on it than fits.
+local function BuildBarOptions()
+    local UI = QPP.UI
+    local panel = CreateFrame("Frame")
+    panel.name = "Buff bar"
+    local scroll = CreateFrame("ScrollFrame", nil, panel, "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", 0, -4)
+    scroll:SetPoint("BOTTOMRIGHT", -28, 4)
+    local content = CreateFrame("Frame", nil, scroll)
+    content:SetSize(600, 1020)
+    scroll:SetScrollChild(content)
+    scroll:SetScript("OnSizeChanged", function(self, w) if w and w > 0 then content:SetWidth(w) end end)
+
+    local title = content:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", 16, -12)
+    title:SetText("Buff bar")
+    local sub = content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
+    sub:SetWidth(540)
+    sub:SetJustifyH("LEFT")
+    sub:SetText("A button for each item on your list with a lasting buff. The bar shows while this page is open, with every button, so you can see your changes.")
+
+    local shown = UI.Check(content, "Show the buff bar",
+        function() return QPP:BuffBarShown() end,
+        function(on) QPP:SetBuffBarShown(on) end)
+    shown:SetPoint("TOPLEFT", sub, "BOTTOMLEFT", -4, -12)
+    local raid = UI.Check(content, "Only inside raids",
+        function() return QPP:BuffBarRaidOnly() end,
+        function(on) QPP:SetBuffBarRaidOnly(on) end)
+    raid:SetPoint("TOPLEFT", shown, "BOTTOMLEFT", 0, 0)
+    local unlocked = UI.Check(content, "Unlock it to move it (drag it anywhere; it locks itself when combat starts)",
+        function() return not QPP:BuffBarLocked() end,
+        function(on) QPP:SetBuffBarLocked(not on) end)
+    unlocked:SetPoint("TOPLEFT", raid, "BOTTOMLEFT", 0, 0)
+    local reset = CreateFrame("Button", nil, content, "UIPanelButtonTemplate")
+    reset:SetSize(130, 22)
+    reset:SetPoint("TOPLEFT", unlocked, "BOTTOMLEFT", 4, -4)
+    reset:SetText("Reset position")
+    reset:SetScript("OnClick", function() QPP:ResetBuffBarPosition() end)
+
+    -- hiding what's already on you
+    local hiding = UI.Header(content, "While a buff is up")
+    hiding:SetPoint("TOPLEFT", reset, "BOTTOMLEFT", 0, -20)
+    local hide = UI.Check(content, "Hide its button, and show it again when the buff is about to run out",
+        function() return QPP:BuffBarOption("hideBuffed") end,
+        function(on) QPP:SetBuffBarOption("hideBuffed", on) end)
+    hide:SetPoint("TOPLEFT", hiding, "BOTTOMLEFT", -4, -4)
+    local showAt = UI.Slider(content, "Show it again with this much left", 1, 15, 1,
+        function() return QPP:BuffBarOption("showAt") end,
+        function(v) QPP:SetBuffBarOption("showAt", v) end,
+        function(v) return v .. " min" end)
+    showAt:SetPoint("TOPLEFT", hide, "BOTTOMLEFT", 4, -4)
+    local hideHint = content:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    hideHint:SetPoint("TOPLEFT", showAt, "BOTTOMLEFT", 4, -2)
+    hideHint:SetWidth(540)
+    hideHint:SetJustifyH("LEFT")
+    hideHint:SetText("Each button keeps its place. In combat the game doesn't let addons remove buttons, so there "
+        .. "they're made invisible instead: a click on an empty spot still uses that item.")
+
+    -- layout
+    local layout = UI.Header(content, "Layout")
+    layout:SetPoint("TOPLEFT", hideHint, "BOTTOMLEFT", -4, -20)
+    local fitText
+    local function Fit()
+        if not fitText then return end
+        local fits, total = QPP:BuffBarFit()
+        fitText:SetText(fits < total and ("|cffffd100%d of your %d buff items fit: the rest are left off. Add rows or buttons per row.|r"):format(fits, total)
+            or ("All %d buff items fit."):format(total))
+    end
+    local function Set(key)
+        return function(v) QPP:SetBuffBarOption(key, v); Fit() end
+    end
+    local group = UI.Check(content, "Each category starts a new row (flasks, elixirs, food, ...)",
+        function() return QPP:BuffBarOption("groupRows") end,
+        function(on) QPP:SetBuffBarOption("groupRows", on); Fit() end)
+    group:SetPoint("TOPLEFT", layout, "BOTTOMLEFT", -4, -4)
+    local perRow = UI.Slider(content, "Buttons per row", 1, 20, 1,
+        function() return QPP:BuffBarOption("perRow") end, Set("perRow"))
+    perRow:SetPoint("TOPLEFT", group, "BOTTOMLEFT", 4, -6)
+    local rows = UI.Slider(content, "Rows", 0, 10, 1,
+        function() return QPP:BuffBarOption("rows") end, Set("rows"),
+        function(v) return v == 0 and "As many as needed" or tostring(v) end)
+    rows:SetPoint("TOPLEFT", perRow, "BOTTOMLEFT", 0, -8)
+    local spacing = UI.Slider(content, "Space between buttons", 0, 20, 1,
+        function() return QPP:BuffBarOption("spacing") end, Set("spacing"))
+    spacing:SetPoint("TOPLEFT", rows, "BOTTOMLEFT", 0, -8)
+    local scale = UI.Slider(content, "Size", 50, 200, 5,
+        function() return math.floor(QPP:BuffBarOption("scale") * 100 + 0.5) end,
+        function(v) QPP:SetBuffBarOption("scale", v / 100) end,
+        function(v) return v .. "%" end)
+    scale:SetPoint("TOPLEFT", spacing, "BOTTOMLEFT", 0, -8)
+    local alpha = UI.Slider(content, "Opacity", 10, 100, 5,
+        function() return math.floor(QPP:BuffBarOption("alpha") * 100 + 0.5) end,
+        function(v) QPP:SetBuffBarOption("alpha", v / 100) end,
+        function(v) return v .. "%" end)
+    alpha:SetPoint("TOPLEFT", scale, "BOTTOMLEFT", 0, -8)
+    fitText = content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    fitText:SetPoint("TOPLEFT", alpha, "BOTTOMLEFT", 4, -6)
+    fitText:SetWidth(540)
+    fitText:SetJustifyH("LEFT")
+
+    -- look
+    local look = UI.Header(content, "Look")
+    look:SetPoint("TOPLEFT", fitText, "BOTTOMLEFT", -4, -20)
+    local titleBar = UI.Check(content, "Title bar (cog and close button)",
+        function() return QPP:BuffBarOption("title") end,
+        function(on) QPP:SetBuffBarOption("title", on) end)
+    titleBar:SetPoint("TOPLEFT", look, "BOTTOMLEFT", -4, -4)
+    local background = UI.Check(content, "Background",
+        function() return QPP:BuffBarOption("background") end,
+        function(on) QPP:SetBuffBarOption("background", on) end)
+    background:SetPoint("TOPLEFT", titleBar, "BOTTOMLEFT", 0, 0)
+    local growUp = UI.Check(content, "Rows grow upward (for a bar low on the screen)",
+        function() return QPP:BuffBarOption("growUp") end,
+        function(on) QPP:SetBuffBarOption("growUp", on) end)
+    growUp:SetPoint("TOPLEFT", background, "BOTTOMLEFT", 0, 0)
+
+    -- text
+    local textHead = UI.Header(content, "Text")
+    textHead:SetPoint("TOPLEFT", growUp, "BOTTOMLEFT", 4, -20)
+    local fontLabel = content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    fontLabel:SetPoint("TOPLEFT", textHead, "BOTTOMLEFT", 4, -10)
+    fontLabel:SetText("Font")
+    local fontDrop = CreateFrame("DropdownButton", nil, content, "WowStyle1DropdownTemplate")
+    fontDrop:SetWidth(220)
+    fontDrop:SetPoint("TOPLEFT", fontLabel, "BOTTOMLEFT", -2, -4)
+    fontDrop:SetupMenu(function(_, root)
+        if root.SetScrollMode then root:SetScrollMode(360) end
+        for _, f in ipairs(QPP:BuffBarFonts()) do
+            local radio = root:CreateRadio(f.label,
+                function() return QPP:BuffBarOption("font") == f.key end,
+                function() QPP:SetBuffBarOption("font", f.key) end)
+            -- each name in its own font
+            if f.path and radio and radio.AddInitializer then
+                radio:AddInitializer(function(button)
+                    local fs = button.fontString or (button.GetFontString and button:GetFontString())
+                    if fs then pcall(fs.SetFont, fs, f.path, 12, "") end
+                end)
+            end
+        end
+    end)
+    local outlineLabel = content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    outlineLabel:SetPoint("LEFT", fontLabel, "LEFT", 250, 0)
+    outlineLabel:SetText("Outline")
+    local outlineDrop = CreateFrame("DropdownButton", nil, content, "WowStyle1DropdownTemplate")
+    outlineDrop:SetWidth(150)
+    outlineDrop:SetPoint("TOPLEFT", outlineLabel, "BOTTOMLEFT", -2, -4)
+    local OUTLINES = { { "", "None" }, { "OUTLINE", "Outline" }, { "THICKOUTLINE", "Thick outline" } }
+    outlineDrop:SetupMenu(function(_, root)
+        for _, o in ipairs(OUTLINES) do
+            root:CreateRadio(o[2], function() return QPP:BuffBarOption("outline") == o[1] end,
+                function() QPP:SetBuffBarOption("outline", o[1]) end)
+        end
+    end)
+    local timerSize = UI.Slider(content, "Timer size", 8, 24, 1,
+        function() return QPP:BuffBarOption("timerSize") end,
+        function(v) QPP:SetBuffBarOption("timerSize", v) end)
+    timerSize:SetPoint("TOPLEFT", fontDrop, "BOTTOMLEFT", -2, -12)
+    local countSize = UI.Slider(content, "Count size (how many you carry)", 8, 20, 1,
+        function() return QPP:BuffBarOption("countSize") end,
+        function(v) QPP:SetBuffBarOption("countSize", v) end)
+    countSize:SetPoint("TOPLEFT", timerSize, "BOTTOMLEFT", 0, -8)
+
+    local hint = content:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    hint:SetPoint("TOPLEFT", countSize, "BOTTOMLEFT", 4, -16)
+    hint:SetWidth(540)
+    hint:SetJustifyH("LEFT")
+    hint:SetText("Without the title bar: /qrc unlock moves it, /qrc buffs hides it, /qrc buffs settings opens this page.")
+
+    function QPP:RefreshBuffBarSettings()
+        if panel:IsVisible() then
+            UI.RefreshAll()
+            Fit()
+            fontDrop:GenerateMenu()
+            outlineDrop:GenerateMenu()
+        end
+    end
+
+    panel:SetScript("OnShow", function()
+        UI.RefreshAll()
+        Fit()
+        fontDrop:GenerateMenu()
+        outlineDrop:GenerateMenu()
+        QPP:SetBuffBarPreview(true)
+    end)
+    panel:SetScript("OnHide", function() QPP:SetBuffBarPreview(false) end)
+
+    if QPP.consCategory and Settings.RegisterCanvasLayoutSubcategory then
+        QPP.barCategory = Settings.RegisterCanvasLayoutSubcategory(QPP.consCategory, panel, panel.name)
+    end
+    QPP:SkinTree(panel)
+end
+
+function QPP:OpenBuffBarSettings()
+    if InCombatLockdown() then self:Print("The settings panel can't open in combat."); return end
+    local category = self.barCategory or self.consCategory
+    if category and Settings and Settings.OpenToCategory then
+        pcall(Settings.OpenToCategory, category:GetID())
+    end
+end
+
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
 events:SetScript("OnEvent", function()
     local ok, err = pcall(BuildOptions)
     if not ok then QPP:Print("Consumables settings failed to load: " .. tostring(err)) end
+    ok, err = pcall(BuildBarOptions)
+    if not ok then QPP:Print("Buff bar settings failed to load: " .. tostring(err)) end
 end)

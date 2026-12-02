@@ -12,7 +12,7 @@ function QPP:Print(...)
 end
 
 ---------------------------------------------------------------------------
--- /qrc: opens and closes the window. /qrc settings, /qrc help
+-- /qrc: opens and closes the window. /qrc buffs, /qrc settings, /qrc check, /qrc help
 ---------------------------------------------------------------------------
 QPP.commands = {}
 
@@ -27,7 +27,7 @@ SlashCmdList.QUINTASRAIDCONSUMABLES = function(msg)
     elseif QPP.commands[cmd] then
         QPP.commands[cmd](rest)
     else
-        QPP:Print("/qrc opens and closes the window, /qrc settings opens the settings.")
+        QPP:Print("/qrc opens and closes the window, /qrc buffs the buff bar (/qrc unlock to move it), /qrc settings the settings.")
     end
 end
 
@@ -69,9 +69,69 @@ local function Check(parent, label, get, set)
     return cb
 end
 
+-- A slider with its label above and the value beside it; the mouse wheel steps it too.
+-- format(value) gives the text shown (default: the number).
+local function Slider(parent, label, minV, maxV, step, get, set, format)
+    local holder = CreateFrame("Frame", nil, parent)
+    holder:SetSize(300, 38)
+    local text = holder:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    text:SetPoint("TOPLEFT", 4, 0)
+    text:SetText(label)
+    local s = CreateFrame("Slider", nil, holder)
+    s:SetOrientation("HORIZONTAL")
+    s:SetSize(200, 16)
+    s:SetPoint("TOPLEFT", text, "BOTTOMLEFT", 0, -6)
+    s:SetMinMaxValues(minV, maxV)
+    s:SetValueStep(step)
+    if s.SetObeyStepOnDrag then s:SetObeyStepOnDrag(true) end
+    s:EnableMouse(true)
+    s:EnableMouseWheel(true)
+    local track = s:CreateTexture(nil, "BACKGROUND")
+    track:SetPoint("LEFT")
+    track:SetPoint("RIGHT")
+    track:SetHeight(4)
+    track:SetColorTexture(0.25, 0.25, 0.25, 0.9)
+    local fill = s:CreateTexture(nil, "BORDER")
+    fill:SetPoint("LEFT")
+    fill:SetHeight(4)
+    local function Paint() local r, g, b = QPP:Accent(); fill:SetColorTexture(r, g, b, 0.9) end
+    Paint()
+    if QPP.WhenSkinned then QPP:WhenSkinned(Paint) end
+    s:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
+    local thumb = s:GetThumbTexture()
+    if thumb then thumb:SetSize(32, 32) end
+    local value = holder:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    value:SetPoint("LEFT", s, "RIGHT", 10, 0)
+    local function Show(v)
+        value:SetText(format and format(v) or tostring(v))
+        fill:SetWidth(math.max(1, (v - minV) / (maxV - minV) * s:GetWidth()))
+    end
+    s:SetScript("OnValueChanged", function(self, v)
+        v = math.floor((v - minV) / step + 0.5) * step + minV
+        Show(v)
+        if not self.refreshing and v ~= self.last then
+            self.last = v
+            set(v)
+        end
+    end)
+    s:SetScript("OnMouseWheel", function(self, delta)
+        self:SetValue(math.max(minV, math.min(maxV, (self.last or get()) + delta * step)))
+    end)
+    refreshers[#refreshers + 1] = function()
+        local v = get()
+        s.refreshing, s.last = true, v
+        s:SetValue(v)
+        s.refreshing = false
+        Show(v)
+    end
+    holder.slider = s
+    return holder
+end
+
 QPP.UI = {
     Header = Header,
     Check = Check,
+    Slider = Slider,
     RefreshAll = function() for _, refresh in ipairs(refreshers) do refresh() end end,
 }
 

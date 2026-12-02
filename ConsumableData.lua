@@ -1,12 +1,26 @@
 -- Quinta's Raid Consumables
--- Ready-made raid consumables, by category. Item IDs are the classic ones; the
--- window checks each against the game and marks any that Forever doesn't have.
+-- Ready-made raid consumables for WoW Forever, by category. Only things you can get in
+-- Forever right now: checked against a full auction house scan (2 Dec 2026, Auctionator's
+-- data since launch); anything never posted there is left out.
+-- The window also hides anything the game says doesn't exist, and engineering items you
+-- can't use. Soulbound items are counted like the rest but never bought.
+-- Only the highest tier of each kind is listed (Dense Sharpening Stone, not Solid; Major
+-- Discolored Healing Potion, not Superior). Elixirs: the best of each group that can't be
+-- active together (Elixir of Cunning, not Greater Agility); elixirs of different groups stack.
+-- The window shows each category's items sorted by name.
 -- section = the key of the matching section in the window (one per category, same names)
--- { itemID, name, suggested amount, buff duration in minutes }
--- Items with a duration are counted by raid time (raid time / duration, rounded up);
--- items without one (potions, runes, explosives, reagents) use the fixed amount.
--- Durations are the classic ones; the pack learns the real Forever duration when you
--- use the item out of combat, and uses that instead.
+-- { itemID, name, suggested amount, buff duration in minutes, class(es), Engineering skill }
+--   class(es): who can use it ("MAGE", or a list); shown to everyone with the class named (you may
+--   buy for someone else), except the class reagents, which show for your class only; Engineering skill: what it needs
+--   to use, where known (the item's own tooltip is read in game first)
+-- The name is only used until the game has sent the item's own name.
+-- Items with a duration of 10 minutes or more are counted by raid time (raid time / duration,
+-- rounded up); shorter ones (a 2 minute protection potion) are only shown, and items without
+-- one (most potions, runes, explosives, reagents) use the fixed amount.
+-- The durations here are Forever's own, from its spell data (checked 3 Dec 2026). They come
+-- before the item's description, which is only read for items without a number here (it can
+-- name other times than the buff's). Using the item out of combat measures the real one,
+-- which beats both.
 
 local _, QPP = ...
 
@@ -18,83 +32,304 @@ QPP.consumablePresets = {
         { 13513, "Flask of Chromatic Resistance", 1, 120 },
     } },
     { category = "Elixirs", section = "elixirs", items = {
-        { 13452, "Elixir of the Mongoose", 5, 60 },
-        { 9206,  "Elixir of Giants", 5, 60 },
-        { 13445, "Elixir of Superior Defense", 5, 60 },
-        { 3825,  "Elixir of Fortitude", 5, 60 },
-        { 9088,  "Gift of Arthas", 5, 30 },
-        { 13454, "Greater Arcane Elixir", 5, 30 },
-        { 13447, "Elixir of the Sages", 5, 60 },
-        { 9187,  "Elixir of Greater Agility", 5, 60 },
-        { 20007, "Mageblood Potion", 5, 60 },
-        { 20004, "Major Troll's Blood Potion", 5, 60 },
+        { 13452,  "Elixir of the Mongoose", 4, 30 },
+        { 250351, "Elixir of the Grizzly", 4, 30 },
+        { 250350, "Elixir of Ferocity", 4, 30 },
+        { 250328, "Elixir of Cunning", 4, 30 },
+        { 13453,  "Elixir of Brute Force", 4, 60 },
+        { 9206,   "Elixir of Greater Strength", 4, 60 },
+        { 246948, "Distilled Firewater", 6, 20 },
+        { 13454,  "Greater Arcane Elixir", 4, 60 },
+        { 9264,   "Elixir of Shadow Power", 4, 30 },
+        { 6373,   "Elixir of Fire Power", 4, 30 },
+        { 250343, "Elixir of Nature Power", 4, 30 },
+        { 21546,  "Elixir of Holy Power", 4, 30 },
+        { 250333, "Greater Cleric's Elixir", 4, 30 },
+        { 250337, "Elixir of the Owl", 4, 30 },
+        { 13447,  "Elixir of the Sages", 4, 60 },
+        { 9179,   "Elixir of Greater Intellect", 4, 60 },
+        { 250347, "Elixir of Greater Spirit", 4, 30 },
+        { 250338, "Elixir of Sages", 4, 30 },
+        { 250348, "Elixir of the Whale", 4, 30 },
+        { 250341, "Greater Mageblood Elixir", 4, 30 },
+        { 250336, "Elixir of Wicked Regeneration", 4, 30 },
+        { 250329, "Elixir of the Phalanx", 4, 30 },
+        { 13445,  "Elixir of Greater Defense", 4, 60 },
+        { 3826,   "Troll's Blood Elixir", 4, 60 },
+        { 9088,   "Gift of Arthas", 4, 30 },
+        { 12820,  "Winterfall Firewater", 6, 20 },
     } },
     { category = "Potions", section = "potions", items = {
-        { 13444, "Major Mana Potion", 10 },
-        { 13446, "Major Healing Potion", 10 },
-        { 13455, "Greater Stoneshield Potion", 5 },
-        { 5634,  "Free Action Potion", 3 },
-        { 20008, "Living Action Potion", 2 },
-        { 3387,  "Limited Invulnerability Potion", 3 },
-        { 9030,  "Restorative Potion", 3 },
-        { 18253, "Major Rejuvenation Potion", 3 },
-        { 12662, "Demonic Rune", 5 },
-        { 20520, "Dark Rune", 5 },
+        { 13444,  "Major Mana Potion", 10 },
+        { 13446,  "Major Healing Potion", 10 },
+        { 241650, "Major Discolored Healing Potion", 10 },
+        { 18253,  "Major Rejuvenation Potion", 3 },
+        { 250943, "Major Frenzy Potion", 5 },
+        { 250937, "Major Spellblasting Potion", 5 },
+        { 250949, "Major Mender's Potion", 5 },
+        { 13442,  "Mighty Rage Potion", 5, nil, { "WARRIOR", "DRUID" } },
+        { 250953, "Dragonfire Potion", 3 },
+        { 250954, "Potion of Elemental Purging", 3, 5 },
+        { 250955, "Potion of Beast Slaying", 3, 5 },
+        { 9224,   "Potion of Demon Slaying", 3, 5 },
+        { 13455,  "Greater Stoneshield Potion", 3, 2 },
+        { 5634,   "Free Action Potion", 3 },
+        { 3387,   "Limited Invulnerability Potion", 2 },
+        { 9036,   "Magic Resistance Potion", 2, 3 },
+        { 20520,  "Dark Rune", 5 },
+        { 7676,   "Thistle Tea", 5, nil, { "ROGUE", "DRUID" } },
     } },
     { category = "Protection potions", section = "protection", items = {
-        { 13457, "Greater Fire Protection Potion", 5, 60 },
-        { 13459, "Greater Shadow Protection Potion", 5, 60 },
-        { 13458, "Greater Nature Protection Potion", 5, 60 },
-        { 13456, "Greater Frost Protection Potion", 5, 60 },
-        { 13461, "Greater Arcane Protection Potion", 3, 60 },
-        { 13460, "Greater Holy Protection Potion", 3, 60 },
+        { 13457, "Greater Fire Protection Potion", 5, 2 },
+        { 13459, "Greater Shadow Protection Potion", 5, 2 },
+        { 13458, "Greater Nature Protection Potion", 5, 2 },
+        { 13456, "Greater Frost Protection Potion", 5, 2 },
+        { 13461, "Greater Arcane Protection Potion", 3, 2 },
     } },
     { category = "Food and drink", section = "food", items = {
-        { 21023, "Dirge's Kickin' Chimaerok Chops", 10, 15 },
-        { 20452, "Smoked Desert Dumplings", 10, 15 },
-        { 13931, "Nightfin Soup", 10, 10 },
-        { 13928, "Grilled Squid", 10, 10 },
-        { 18254, "Runn Tum Tuber Surprise", 10, 10 },
-        { 13935, "Baked Salmon", 10, 15 },
-        { 21217, "Sagefish Delight", 10, 15 },
-        { 13813, "Blessed Sunfruit Juice", 10, 10 },
-        { 18300, "Hyjal Nectar", 20 },
-        { 8766,  "Morning Glory Dew", 20 },
-        { 21151, "Rumsey Rum Black Label", 5, 15 },
+        { 13928,  "Grilled Squid", 10, 10 },
+        { 13935,  "Baked Salmon", 10, 15 },
+        { 13933,  "Lobster Stew", 10, 15 },
+        { 13934,  "Mightfish Steak", 10, 15 },
+        { 13932,  "Poached Sunscale Salmon", 10, 15 },
+        { 12217,  "Dragonbreath Chili", 10, 10 },
+        { 249870, "Sage's Tea", 10 },
+        { 250068, "Savory Turtle Stew", 10 },
+        { 250081, "Clam Linguine", 10 },
+        { 250071, "Steaming Stag Steak", 10 },
+        { 250070, "Bear Bruscitti", 10 },
+        { 250072, "Swiftstrike Steak", 10 },
+        { 250069, "Flank au Poivre", 10 },
+        { 250075, "Prehistoric Pulled Raptor", 10 },
+        { 250067, "Bat Hachee", 10 },
+        { 249876, "Wicked Smoothie", 10 },
+        { 21151,  "Rumsey Rum Black Label", 5, 15 },
+        { 8766,   "Morning Glory Dew", 20 },
     } },
     { category = "Weapon buffs", section = "weapon", items = {
         { 12404, "Dense Sharpening Stone", 10, 30 },
-        { 18262, "Elemental Sharpening Stone", 5, 30 },
-        { 23122, "Consecrated Sharpening Stone", 5, 60 },
         { 12643, "Dense Weightstone", 10, 30 },
-        { 20749, "Brilliant Wizard Oil", 3, 30 },
-        { 20748, "Brilliant Mana Oil", 3, 30 },
-        { 23123, "Blessed Wizard Oil", 3, 60 },
+        { 20750, "Wizard Oil", 3, 30 },
+        { 20747, "Lesser Mana Oil", 3, 30 },
+        { 3824,  "Shadow Oil", 3, 30 },
+        { 3829,  "Frost Oil", 3, 30 },
+        { 8928,  "Instant Poison VI", 5, 30, "ROGUE" },
+        { 8985,  "Deadly Poison IV", 5, 30, "ROGUE" },
+        { 277500, "Scroll of Imbue Greater Flame", 3, nil, "MAGE" },
+        { 277501, "Scroll of Imbue Greater Frost", 3, nil, "MAGE" },
+        { 277502, "Scroll of Imbue Precision", 3, nil, "MAGE" },
+        { 277494, "Scroll of Imbue Accuracy", 3, nil, "MAGE" },
+        { 277498, "Scroll of Imbue Manablade", 3, nil, "MAGE" },
+        { 277487, "Scroll of Imbue Baleflame", 3, nil, "MAGE" },
+        { 277496, "Scroll of Imbue Balefrost", 3, nil, "MAGE" },
+        { 277489, "Scroll of Imbue Spark", 3, nil, "MAGE" },
     } },
-    { category = "Zanza and Blasted Lands", section = "zanza", items = {
-        { 20079, "Spirit of Zanza", 2, 120 },
-        { 20081, "Swiftness of Zanza", 2, 120 },
-        { 20080, "Sheen of Zanza", 2, 120 },
-        { 8410,  "R.O.I.D.S.", 3, 60 },
-        { 8412,  "Ground Scorpok Assay", 3, 60 },
-        { 8411,  "Lung Juice Cocktail", 3, 60 },
-        { 8423,  "Cerebral Cortex Compound", 3, 60 },
-        { 8424,  "Gizzard Gum", 3, 60 },
+    -- the mats for the juju quests (Blasted Lands and Winterspring); the jujus themselves are
+    -- soulbound quest rewards, so it's the mats you farm or buy. Amounts: 3 turn-ins' worth.
+    { category = "Juju mats", section = "mats", items = {
+        { 8391,  "Snickerfang Jowl", 9 },
+        { 8392,  "Blasted Boar Lung", 9 },
+        { 8393,  "Scorpok Pincer", 9 },
+        { 8394,  "Basilisk Brain", 30 },
+        { 8396,  "Vulture Gizzard", 30 },
+        { 12431, "Winterfall E'ko", 9 },
+        { 12436, "Frostmaul E'ko", 9 },
+        { 12433, "Wildkin E'ko", 9 },
+        { 12430, "Frostsaber E'ko", 9 },
+        { 12432, "Shardtooth E'ko", 9 },
+        { 12434, "Chillwind E'ko", 9 },
     } },
-    { category = "Juju and other buffs", section = "juju", items = {
-        { 12451, "Juju Power", 5, 30 },
-        { 12460, "Juju Might", 5, 10 },
-        { 12455, "Juju Ember", 5, 10 },
-        { 12457, "Juju Chill", 5, 10 },
-        { 12820, "Winterfall Firewater", 5, 20 },
+    -- Most explosives need Engineering to use; the window reads that from each item and only
+    -- offers what you can use. The EZ-Thro ones (Forever's) work for everyone.
+    { category = "Explosives", section = "engineering", items = {
+        { 277499, "Scroll of Greater Cryoblast", 5, nil, "MAGE" },
+        { 260817, "EZ-Thro Dark Bomb", 10 },
+        { 260816, "EZ-Thro Thorium Grenade", 10 },
+        { 260814, "SAF-T Clever Dynamite", 10 },
+        { 10646,  "Goblin Sapper Charge", 10, nil, nil, 205 },
+        { 15993,  "Thorium Grenade", 10, nil, nil, 260 },
+        { 16005,  "Dark Iron Bomb", 10, nil, nil, 285 },
+        { 18641,  "Dense Dynamite", 20, nil, nil, 250 },
+        { 284869, "Unsanctified Grenade", 10 },
+        { 4395,   "Goblin Land Mine", 5, nil, nil, 195 },
     } },
-    { category = "Engineering", section = "engineering", items = {
-        { 10646, "Goblin Sapper Charge", 10 },
-        { 18641, "Dense Dynamite", 20 },
-        { 15993, "Thorium Grenade", 10 },
-    } },
-    { category = "Paladin reagents", section = "reagents", items = {
-        { 21177, "Symbol of Kings", 100 },
-        { 17033, "Symbol of Divinity", 2 },
-    } },
+    -- filled in below from the class reagents; the ready-made list shows your class's only
+    { category = "Class reagents", section = "reagents", items = {} },
 }
+
+-- The quests behind the jujus: what one turn-in takes (mats = { itemID, count }) and how many
+-- it gives. Shown on the mats' tooltips. If you add a juju to your list yourself, its mats come
+-- along and want enough turn-ins for what's still missing.
+local BLASTED = "Bloodmage Drazial or Lynnore, Blasted Lands"
+local MAUARI = "Witch Doctor Mau'ari, Everlook (you need the Cache of Mau'ari to collect E'ko)"
+QPP.questMats = {
+    [8410]  = { gives = 1, from = BLASTED, mats = { { 8391, 3 }, { 8392, 2 }, { 8393, 1 } } },   -- R.O.I.D.S.
+    [8411]  = { gives = 1, from = BLASTED, mats = { { 8392, 3 }, { 8393, 2 }, { 8394, 1 } } },   -- Lung Juice Cocktail
+    [8412]  = { gives = 1, from = BLASTED, mats = { { 8393, 3 }, { 8396, 2 }, { 8392, 1 } } },   -- Ground Scorpok Assay
+    [8423]  = { gives = 1, from = BLASTED, mats = { { 8394, 10 }, { 8396, 2 } } },               -- Cerebral Cortex Compound
+    [8424]  = { gives = 1, from = BLASTED, mats = { { 8396, 10 }, { 8391, 2 } } },               -- Gizzard Gum
+    [12451] = { gives = 3, from = MAUARI, mats = { { 12431, 3 } } },                             -- Juju Power
+    [12460] = { gives = 3, from = MAUARI, mats = { { 12436, 3 } } },                             -- Juju Might
+    [12458] = { gives = 3, from = MAUARI, mats = { { 12433, 3 } } },                             -- Juju Guile
+    [12459] = { gives = 3, from = MAUARI, mats = { { 12430, 3 } } },                             -- Juju Flurry
+    [12455] = { gives = 3, from = MAUARI, mats = { { 12432, 3 } } },                             -- Juju Ember
+    [12457] = { gives = 3, from = MAUARI, mats = { { 12434, 3 } } },                             -- Juju Chill
+}
+
+-- Class reagents (vendor ones). A spell rank can need its own item, so a group lists its
+-- items highest rank first with the spells that use each; you get the item of the highest
+-- rank you know. want = suggested amount for a raid night.
+QPP.classReagents = {
+    MAGE = {
+        { want = 40, ranks = { { 17020, "Arcane Powder", { 23028 } } } },                       -- Arcane Brilliance
+        { want = 5,  ranks = { { 17031, "Rune of Teleportation", { 3561, 3562, 3563, 3565, 3566, 3567, 1297659 } } } },
+        { want = 5,  ranks = { { 17032, "Rune of Portals", { 10059, 11416, 11417, 11418, 11419, 11420 } } } },
+        { want = 10, ranks = { { 17056, "Light Feather", { 130 } } } },                         -- Slow Fall
+    },
+    PRIEST = {
+        { want = 40, ranks = {
+            { 17029, "Sacred Candle", { 21564, 27681, 27683 } },                                -- Prayer of Fortitude 2, Spirit, Shadow Protection
+            { 17028, "Holy Candle", { 21562 } },                                                -- Prayer of Fortitude 1
+        } },
+        { want = 10, ranks = { { 17056, "Light Feather", { 1706 } } } },                        -- Levitate
+    },
+    DRUID = {
+        { want = 40, ranks = {
+            { 17026, "Wild Thornroot", { 21850 } },                                             -- Gift of the Wild 2
+            { 17021, "Wild Berries", { 21849 } },                                               -- Gift of the Wild 1
+        } },
+        { want = 3, ranks = {
+            { 17038, "Ironwood Seed", { 20748 } },                                              -- Rebirth, by rank
+            { 17037, "Hornbeam Seed", { 20747 } },
+            { 17036, "Ashwood Seed", { 20742 } },
+            { 17035, "Stranglethorn Seed", { 20739 } },
+            { 17034, "Maple Seed", { 20484 } },
+        } },
+    },
+    PALADIN = {
+        { want = 100, ranks = { { 21177, "Symbol of Kings", { 25782, 25916, 25894, 25918, 25898, 25895, 25890, 25899 } } } },
+        { want = 2,   ranks = { { 17033, "Symbol of Divinity", { 19752 } } } },                 -- Divine Intervention
+    },
+    SHAMAN = {
+        { want = 3, ranks = { { 17030, "Ankh", { 20608 } } } },                                 -- Reincarnation
+    },
+    ROGUE = {
+        { want = 10, ranks = { { 5140, "Flash Powder", { 1856, 1857, 27617, 457437, 1285372 } } } }, -- Vanish
+    },
+    WARLOCK = {
+        { want = 2, ranks = { { 5565, "Infernal Stone", { 1122 } } } },                         -- Inferno
+    },
+}
+
+-- What stacks with what (from WoWSims' Forever data and its in-game checks):
+--   group: only one of a group works at a time (one flask, one Well Fed food, one rum, one
+--     Blasted Lands buff, one elixir of each kind; the five crit elixirs are one kind)
+--   stats: elixirs and jujus count each stat once, the biggest: next to Elixir of the Mongoose's
+--     25 Agility, Elixir of Ferocity adds only its Strength. Juju Power's 30 Strength beats any
+--     Strength elixir, Juju Might's 40 Attack Power the firewaters' 35.
+--   Flasks, food, rums and the Blasted Lands buffs stack with the elixirs.
+QPP.stacking = {
+    [13510] = { group = "flask" },   -- Flask of the Titans
+    [13511] = { group = "flask" },   -- Flask of Distilled Wisdom
+    [13512] = { group = "flask" },   -- Flask of Supreme Power
+    [13513] = { group = "flask" },   -- Flask of Chromatic Resistance
+    [274273] = { group = "flask" },   -- Flask of Natural Accuracy
+    [274274] = { group = "flask" },   -- Flask of Natural Aggression
+    [274275] = { group = "flask" },   -- Flask of Natural Precision
+    [274276] = { group = "flask" },   -- Flask of Natural Swiftness
+    [13452] = { group = "elixir 290/0", stats = { agi = 25 }, crit = true },   -- Elixir of the Mongoose
+    [250351] = { group = "elixir 290/0", stats = { str = 25 }, crit = true },   -- Elixir of the Grizzly
+    [250350] = { group = "elixir 29/0", stats = { str = 18, agi = 18 } },   -- Elixir of Ferocity
+    [250328] = { group = "elixir 29/1", stats = { agi = 25, int = 25 } },   -- Elixir of Cunning
+    [13453] = { group = "elixir 29/0", stats = { str = 18, sta = 18 } },   -- Elixir of Brute Force
+    [9206] = { group = "elixir 29/0", stats = { str = 25 } },   -- Elixir of Greater Strength
+    [246948] = { group = "elixir 99/0", stats = { ap = 35 } },   -- Distilled Firewater
+    [13454] = { group = "elixir 13/126", stats = { sp = 35 } },   -- Greater Arcane Elixir
+    [9264] = { group = "elixir 13/32", stats = { shadow = 40 } },   -- Elixir of Shadow Power
+    [17708] = { group = "elixir 13/16", stats = { frost = 15 } },   -- Elixir of Frost Power
+    [6373] = { group = "elixir 13/4", stats = { fire = 10 } },   -- Elixir of Fire Power
+    [250343] = { group = "elixir 13/8", stats = { nature = 40 } },   -- Elixir of Nature Power
+    [21546] = { group = "elixir 13/2", stats = { holy = 40 } },   -- Elixir of Holy Power
+    [250333] = { group = "elixir 135/126", stats = { heal = 40 } },   -- Greater Cleric's Elixir
+    [250337] = { group = "elixir 290/0", stats = { int = 25 }, crit = true },   -- Elixir of the Owl
+    [13447] = { group = "elixir 29/3", stats = { int = 18, spi = 18 } },   -- Elixir of the Sages
+    [9179] = { group = "elixir 29/3", stats = { int = 25 } },   -- Elixir of Greater Intellect
+    [250347] = { group = "elixir 29/4", stats = { spi = 18 } },   -- Elixir of Greater Spirit
+    [250338] = { group = "elixir 290/0", stats = { spi = 25 }, crit = true },   -- Elixir of Sages
+    [250348] = { group = "elixir 290/0", stats = { spi = 25 }, crit = true },   -- Elixir of the Whale
+    [250341] = { group = "elixir 85/0", stats = { mp5 = 20 } },   -- Greater Mageblood Elixir
+    [250336] = { group = "elixir 161/0", stats = { mp5 = 10, hp5 = 9 } },   -- Elixir of Wicked Regeneration
+    [250329] = { group = "elixir 34/0", stats = { health = 400, armor = 500 } },   -- Elixir of the Phalanx
+    [13445] = { group = "elixir 674/1", stats = { armor = 450 } },   -- Elixir of Greater Defense
+    [20004] = { group = "elixir 161/0", stats = { hp5 = 20 } },   -- Major Troll's Blood Elixir
+    [3826] = { group = "elixir 161/0", stats = { hp5 = 12 } },   -- Troll's Blood Elixir
+    [9088] = { group = "elixir 22/32", stats = { shadowres = 10 } },   -- Gift of Arthas
+    [12820] = { group = "elixir 99/0", stats = { ap = 35 } },   -- Winterfall Firewater
+    [13928] = { group = "food" },   -- Grilled Squid
+    [13935] = { group = "food" },   -- Baked Salmon
+    [13933] = { group = "food" },   -- Lobster Stew
+    [13934] = { group = "food" },   -- Mightfish Steak
+    [13932] = { group = "food" },   -- Poached Sunscale Salmon
+    [249870] = { group = "food" },   -- Sage's Tea
+    [250068] = { group = "food" },   -- Savory Turtle Stew
+    [250081] = { group = "food" },   -- Clam Linguine
+    [250071] = { group = "food" },   -- Steaming Stag Steak
+    [250070] = { group = "food" },   -- Bear Bruscitti
+    [250072] = { group = "food" },   -- Swiftstrike Steak
+    [250069] = { group = "food" },   -- Flank au Poivre
+    [250075] = { group = "food" },   -- Prehistoric Pulled Raptor
+    [250066] = { group = "food" },   -- Soaring Pamplona
+    [250067] = { group = "food" },   -- Bat Hachee
+    [249876] = { group = "food" },   -- Wicked Smoothie
+    [21151] = { group = "rum" },   -- Rumsey Rum Black Label
+    [18284] = { group = "rum" },   -- Kreeg's Stout Beatdown
+    [12451] = { stats = { str = 30 } },   -- Juju Power
+    [12460] = { stats = { ap = 40 } },   -- Juju Might
+    [8410] = { group = "blasted" },   -- R.O.I.D.S.
+    [8411] = { group = "blasted" },   -- Lung Juice Cocktail
+    [8412] = { group = "blasted" },   -- Ground Scorpok Assay
+    [8423] = { group = "blasted" },   -- Cerebral Cortex Compound
+    [8424] = { group = "blasted" },   -- Gizzard Gum
+    [17048] = { group = "rum" },   -- Rumsey Rum
+    [18269] = { group = "rum" },   -- Gordok Green Grog
+    [9187] = { group = "elixir 29/1", stats = { agi = 25 } },   -- Elixir of Greater Agility
+    [250335] = { group = "elixir 34/0", stats = { health = 400 } },   -- Elixir of Greater Fortitude
+    [250334] = { group = "elixir 34/0", stats = { health = 200 } },   -- Elixir of Fortitude
+    [20007] = { group = "elixir 85/0", stats = { mp5 = 12 } },   -- Mageblood Elixir
+    [9155] = { group = "elixir 13/126", stats = { sp = 20 } },   -- Arcane Elixir
+    [247755] = { group = "elixir 13/1", stats = { phys = 1 } },   -- Elixir of Minor Force
+}
+
+-- Raid buffs that replace elixirs of their stat (always bigger than any elixir)
+QPP.raidBuffOverwrites = {
+    int = "Arcane Intellect",
+    spi = "Prayer of Spirit or Divine Spirit",
+    sta = "Power Word: Fortitude",
+}
+
+-- These share a 2 min cooldown of their own, apart from the potions' (shown on the tooltips)
+QPP.runeCooldown = { [12662] = true, [20520] = true, [11951] = true, [11952] = true, [7676] = true }
+
+-- the ready-made list's reagent category: every class's items, each marked with its class
+do
+    local reagents
+    for _, cat in ipairs(QPP.consumablePresets) do
+        if cat.section == "reagents" then reagents = cat.items end
+    end
+    local seen = {}
+    for class, groups in pairs(QPP.classReagents) do
+        for _, group in ipairs(groups) do
+            for _, rank in ipairs(group.ranks) do
+                local key = class .. rank[1]
+                if not seen[key] then
+                    seen[key] = true
+                    reagents[#reagents + 1] = { rank[1], rank[2], group.want, nil, class }
+                end
+            end
+        end
+    end
+    table.sort(reagents, function(a, b)
+        if a[5] ~= b[5] then return a[5] < b[5] end
+        return a[1] < b[1]
+    end)
+end

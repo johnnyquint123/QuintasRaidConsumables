@@ -20,6 +20,13 @@
 -- redrawn first (the clicked button greyed out), and also when they're wrapped in pcall. If the
 -- game refuses one anyway, you're told and the same button simply takes the click again.
 --
+-- Everything you buy goes to your mailbox, so your bags don't change. The game says each
+-- purchase in chat ("You won an auction for Major Healing Potion (x5)"): the pack reads that
+-- line, counts what you won as Mail (Consumables.lua) and only then looks at what's still
+-- missing, so it never offers the same item again. Wins from the normal auction house
+-- window count too. While a purchase is on its way, nothing else can be bought; if no word
+-- comes back at all, the pack stops and asks you to look again instead of guessing.
+--
 -- Searching follows what Auctionator learned the hard way: the game ignores a search for an
 -- item it hasn't loaded yet (so we wait until it has), and the first answer can come back
 -- empty (so we ask again). If the auction house doesn't answer at all, we ask again a few
@@ -34,6 +41,9 @@ local WARN_ABOVE = 1.5      -- warn when the price is 50% or more above Auctiona
 local SEARCH_TIMEOUT = 4    -- seconds to wait for an answer before asking again
 local MAX_TRIES = 3         -- searches per item before giving up (you can retry)
 local MAX_KEY_WAITS = 20    -- x 0.3 s waiting for the game to load the item before searching anyway
+local CHAT_WAIT = 2         -- seconds to wait for the chat line after the game says a purchase went through
+local UNSURE_AFTER = 10     -- seconds without any word on a purchase before asking you to look again
+local CREDIT_FOR = 30       -- seconds a purchase counted without its chat line waits for that line
 
 local function Notify()
     if QPP.UpdateBuyBar then QPP:UpdateBuyBar() end
@@ -114,7 +124,7 @@ local function Begin()
         return false
     end
     local i = QPP:FindConsumable(item.id)
-    item.need = i and QPP:ConsumableNeed(QPP:GetConsumables()[i]) or 0
+    item.need = i and QPP:ConsumableBuyNeed(QPP:GetConsumables()[i]) or 0
     if item.need <= 0 then return false end
     item.name = QPP:ConsumableInfo(item.id)
     item.tries, item.keyWaits, item.throttleWaits, item.qty, item.auction, item.mode = 0, 0, 0, nil, nil, nil
@@ -135,16 +145,164 @@ local function AfterPurchase()
 end
 
 ---------------------------------------------------------------------------
+-- A purchase on its way: wait for the word that it went through
+---------------------------------------------------------------------------
+-- credit[id]: bought and counted, but its chat line hasn't come yet (so that line isn't
+-- counted a second time when it does)
+local credit = {}
+
+local function Finish()
+    if buy.state ~= "buying" and buy.state ~= "unsure" then return end
+    local item = Current()
+    -- the game said it went through but chat hasn't (yet): count it now
+    local missing = buy.confirmed and math.max(0, (buy.expect or 0) - (buy.got or 0)) or 0
+    if missing > 0 and item and QPP:AddWonToMail(item.id, missing) then
+        local c = credit[item.id]
+        local left = (c and c.untilT > GetTime()) and c.qty or 0
+        credit[item.id] = { qty = left + missing, untilT = GetTime() + CREDIT_FOR }
+    end
+    local got = (buy.got or 0) + missing
+    buy.bought = buy.bought + got
+    if got > 0 then buy.spent = buy.spent + (buy.paid or 0) end
+    buy.pending, buy.message = nil, nil
+    buy.state = "searching"   -- shown as working while it looks at what's still missing
+    Notify()
+    C_Timer.After(0.3, AfterPurchase)
+end
+
+-- The click went through: wait for the word (the game's event, and the chat line)
+local function BeginPurchase(qty, price)
+    buy.state, buy.message = "buying", nil
+    buy.expect, buy.got, buy.paid, buy.confirmed = qty or 0, 0, price, false
+    buy.purchase = (buy.purchase or 0) + 1
+    local p = buy.purchase
+    Notify()
+    C_Timer.After(UNSURE_AFTER, function()
+        if buy.purchase ~= p or buy.state ~= "buying" then return end
+        if (buy.got or 0) > 0 then return Finish() end
+        -- no word at all: don't guess, and don't offer it again by itself
+        buy.state, buy.message = "unsure", nil
+        Notify()
+    end)
+end
+
+-- The game's event: it went through. Count it once the chat line is in (or soon anyway)
+local function Confirmed()
+    if buy.state ~= "buying" then return end
+    buy.confirmed = true
+    if (buy.got or 0) >= (buy.expect or 0) then return Finish() end
+    local p = buy.purchase
+    C_Timer.After(CHAT_WAIT, function()
+        if buy.purchase == p and buy.state == "buying" then Finish() end
+    end)
+end
+
+-- "You won an auction for %s": the game's line, turned into a pattern. Usually the item's
+-- name with " (x5)" after it.
+local wonPattern, wonKinds
+local MAGIC = "[%^%$%(%)%%%.%[%]%*%+%-%?]"
+local function WonPattern()
+    if wonPattern then return wonPattern, wonKinds end
+    local fmt = type(ERR_AUCTION_WON_S) == "string" and ERR_AUCTION_WON_S or "You won an auction for %s"
+    local out, kinds, i = { "^" }, {}, 1
+    while i <= #fmt do
+        local whole, kind = fmt:match("^(%%%d*%$?([sd]))", i)
+        if whole then
+            out[#out + 1] = kind == "d" and "(%d+)" or "(.+)"
+            kinds[#kinds + 1] = kind
+            i = i + #whole
+        elseif fmt:sub(i, i + 1) == "%%" then
+            out[#out + 1] = "%%"
+            i = i + 2
+        else
+            local ch = fmt:sub(i, i)
+            out[#out + 1] = ch:match(MAGIC) and ("%" .. ch) or ch
+            i = i + 1
+        end
+    end
+    out[#out + 1] = "%s*$"
+    wonPattern, wonKinds = table.concat(out), kinds
+    return wonPattern, wonKinds
+end
+
+-- the list item a name belongs to (the one being bought first)
+local function ListItemByName(name)
+    name = strlower(strtrim(name))
+    local first = Current()
+    if first and strlower(QPP:ConsumableInfo(first.id) or "") == name then return first.id end
+    local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    for _, e in ipairs(QPP:GetConsumables()) do
+        if strlower(QPP:ConsumableInfo(e.id) or "") == name then return e.id end
+        local ok, gameName = pcall(getInfo, e.id)
+        if ok and type(gameName) == "string" and strlower(gameName) == name then return e.id end
+    end
+end
+
+-- item ID and how many, from a chat line; nil if it isn't an auction win
+function QPP:ParseAuctionWon(msg)
+    if type(msg) ~= "string" or (issecretvalue and issecretvalue(msg)) then return nil end
+    local pattern, kinds = WonPattern()
+    local caps = { msg:match(pattern) }
+    if #caps == 0 then return nil end
+    local text, count
+    for k, kind in ipairs(kinds) do
+        if kind == "d" then count = count or tonumber(caps[k]) else text = text or caps[k] end
+    end
+    if not text then return nil end
+    if not count then
+        local rest, n = text:match("^(.-)%s*%([xX]%s*(%d+)%)$")
+        if not rest then rest, n = text:match("^(.-)%s+[xX](%d+)$") end
+        if rest then text, count = rest, tonumber(n) end
+    end
+    local id = tonumber(text:match("|Hitem:(%d+)"))
+    if not id then
+        local name = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h(.-)|h", "%1")
+        name = name:gsub("^%[(.*)%]$", "%1")
+        id = ListItemByName(name)
+    end
+    if not id then return nil end
+    return id, count or 1
+end
+
+-- A win in chat: count it as Mail, and if it's the purchase we're waiting for, move on
+local function OnAuctionWon(msg)
+    local id, count = QPP:ParseAuctionWon(msg)
+    if not id then return end
+    local c = credit[id]
+    if c and c.untilT > GetTime() and c.qty > 0 then   -- already counted (from the game's event)
+        local used = math.min(c.qty, count)
+        c.qty, count = c.qty - used, count - used
+    end
+    if count <= 0 then return end
+    QPP:AddWonToMail(id, count)
+    local item = Current()
+    if not item or item.id ~= id then return end
+    if buy.state == "buying" or buy.state == "unsure" then
+        buy.got = (buy.got or 0) + count
+        if buy.state == "unsure" or buy.got >= (buy.expect or 0) then Finish() end
+    elseif buy.state == "ready" or buy.state == "searching" or buy.state == "quoting" or buy.state == "confirm"
+        or buy.state == "noanswer" then
+        -- bought some another way (the normal auction house window): what's missing changed
+        if buy.state == "quoting" or buy.state == "confirm" then pcall(C_AuctionHouse.CancelCommoditiesPurchase) end
+        buy.state = "searching"
+        AfterPurchase()
+    end
+end
+
+---------------------------------------------------------------------------
 -- Starting, stopping, the clicks
 ---------------------------------------------------------------------------
 -- Start buying: everything missing, or one item (onlyID)
+local WAIT_TEXT = "Wait: the last purchase hasn't gone through yet."
+
 function QPP:StartBuying(onlyID)
     if not self:CanBuyHere() then return false, "Open the auction house first." end
+    if buy.state == "buying" then return false, WAIT_TEXT end
     if buy.state == "quoting" or buy.state == "confirm" then pcall(C_AuctionHouse.CancelCommoditiesPurchase) end
     buy.queue = {}
     for _, e in ipairs(self:GetConsumables()) do
         if not onlyID or e.id == onlyID then
-            if self:ConsumableNeed(e) > 0 then buy.queue[#buy.queue + 1] = { id = e.id } end
+            if self:ConsumableBuyNeed(e) > 0 then buy.queue[#buy.queue + 1] = { id = e.id } end
         end
     end
     if #buy.queue == 0 then return false, "Nothing to buy." end
@@ -216,13 +374,8 @@ function QPP:BuyCurrent()
         C_AuctionHouse.PlaceBid(a.auctionID, a.price)        -- first, before anything is redrawn
         buy.inCall = false
         if buy.blocked then return Refused() end
-        buy.state, buy.pending, buy.message = "buying", a, nil
-        Notify()
-        -- if no word comes back, look again
-        local token = buy.token
-        C_Timer.After(3, function()
-            if buy.token == token and buy.state == "buying" then AfterPurchase() end
-        end)
+        buy.pending = a
+        BeginPurchase(a.quantity, a.price)
         return
     end
     if (item.qty or 0) <= 0 then return end
@@ -248,17 +401,20 @@ function QPP:ConfirmCurrent()
     C_AuctionHouse.ConfirmCommoditiesPurchase(item.id, item.qty)  -- first, before anything is redrawn
     buy.inCall = false
     if buy.blocked then return Refused() end
-    buy.state, buy.message = "buying", nil
-    Notify()
+    BeginPurchase(item.qty, buy.quote.total)
 end
 
 -- A row's Buy: straight to the exact price for what's missing (no search first: one click less).
 -- Items sold as separate stacks are looked up first, since each stack is its own purchase.
 function QPP:QuickBuy(id)
     if not self:CanBuyHere() then return false, "Open the auction house first." end
+    if buy.state == "buying" then return false, WAIT_TEXT end
     local i = self:FindConsumable(id)
-    local need = i and self:ConsumableNeed(self:GetConsumables()[i]) or 0
-    if need <= 0 then return false, "Nothing to buy." end
+    local need = i and self:ConsumableBuyNeed(self:GetConsumables()[i]) or 0
+    if need <= 0 then
+        if i and self:ConsumableSoulbound(id) then return false, "That one is soulbound: it can't be bought." end
+        return false, "Nothing to buy."
+    end
     -- sold by quantity, or as separate stacks? The game tells for a copy in your bags
     -- (it needs the item's place, not its number); without one, quantity is tried first
     local stacks = false
@@ -309,6 +465,10 @@ function QPP:BuyStep()
     elseif s == "noanswer" then
         local item = Current()
         if item then item.tries, item.keyWaits, item.throttleWaits, buy.message = 0, 0, 0, nil; Search() end
+    elseif s == "unsure" then
+        -- you looked: what's still missing now (counting your mail), then search again
+        buy.message = nil
+        AfterPurchase()
     end
 end
 
@@ -361,8 +521,10 @@ local function OnCommodityResults(itemID)
     Notify()
 end
 
--- Separate stacks: pick the cheapest per item among stacks no bigger than what's missing;
--- if every stack is bigger, the cheapest stack overall
+-- Separate stacks: every stack is its own purchase (one click each), so among the stacks no
+-- bigger than what's missing, the biggest one priced within 10% of the cheapest per item
+-- (fewer clicks for a few copper more); if every stack is bigger, the cheapest stack overall
+local STACK_TOLERANCE = 1.10
 local function OnItemResults(itemKey)
     local item = Current()
     if buy.state ~= "searching" or not item or type(itemKey) ~= "table" or itemKey.itemID ~= item.id then return end
@@ -370,7 +532,7 @@ local function OnItemResults(itemKey)
     if n == 0 and Retry(item) then return end
 
     item.mode = "item"
-    local best, bestPer, cheapest
+    local fits, cheapest, cheapestPer = {}, nil, nil
     local available = 0
     for i = 1, n do
         local r = C_AuctionHouse.GetItemSearchResultInfo(itemKey, i)
@@ -378,8 +540,21 @@ local function OnItemResults(itemKey)
             and not r.containsOwnerItem then
             available = available + r.quantity
             local per = r.buyoutAmount / r.quantity
-            if r.quantity <= item.need and (not best or per < bestPer) then best, bestPer = r, per end
+            if r.quantity <= item.need then
+                fits[#fits + 1] = r
+                if not cheapestPer or per < cheapestPer then cheapestPer = per end
+            end
             if not cheapest or r.buyoutAmount < cheapest.buyoutAmount then cheapest = r end
+        end
+    end
+    local best
+    for _, r in ipairs(fits) do
+        local per = r.buyoutAmount / r.quantity
+        if per <= cheapestPer * STACK_TOLERANCE then
+            if not best or r.quantity > best.quantity
+                or (r.quantity == best.quantity and per < best.buyoutAmount / best.quantity) then
+                best = r
+            end
         end
     end
     local pick = best or cheapest
@@ -404,12 +579,14 @@ for _, ev in ipairs({ "AUCTION_HOUSE_THROTTLED_SYSTEM_READY", "COMMODITY_SEARCH_
                       "ITEM_SEARCH_RESULTS_UPDATED", "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE",
                       "COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED", "AUCTION_HOUSE_PURCHASE_COMPLETED",
                       "AUCTION_HOUSE_SHOW_ERROR", "ITEM_KEY_ITEM_INFO_RECEIVED", "AUCTION_HOUSE_CLOSED",
-                      "ADDON_ACTION_BLOCKED" }) do
+                      "ADDON_ACTION_BLOCKED", "CHAT_MSG_SYSTEM" }) do
     pcall(events.RegisterEvent, events, ev)
 end
 events:SetScript("OnEvent", function(_, event, a, b)
     local item = Current()
-    if event == "ADDON_ACTION_BLOCKED" then
+    if event == "CHAT_MSG_SYSTEM" then
+        OnAuctionWon(a)
+    elseif event == "ADDON_ACTION_BLOCKED" then
         -- one of our purchase calls was refused: stay on the same step so the button takes the click
         -- again (comes during the call itself, or just after it)
         if a == addonName and buy.state ~= "idle" then
@@ -445,8 +622,7 @@ events:SetScript("OnEvent", function(_, event, a, b)
                 C_AuctionHouse.ConfirmCommoditiesPurchase(item.id, item.qty)
                 buy.inCall = false
                 if not buy.blocked then
-                    buy.state, buy.message = "buying", nil
-                    Notify()
+                    BeginPurchase(item.qty, b)
                     return
                 end
                 buy.autoRefused = true   -- the game wants the click: don't try again this session
@@ -463,34 +639,23 @@ events:SetScript("OnEvent", function(_, event, a, b)
             Search()
         end
     elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
-        if buy.state == "buying" and item then
-            buy.bought = buy.bought + (item.qty or 0)
-            buy.spent = buy.spent + (buy.quote and buy.quote.total or 0)
-            buy.state = "searching"   -- shown as working while the bags update
-            Notify()
-            C_Timer.After(0.6, AfterPurchase)
-        end
+        if buy.state == "buying" and item and item.mode ~= "item" then Confirmed() end
     elseif event == "COMMODITY_PURCHASE_FAILED" then
         if buy.state == "buying" then
+            if (buy.got or 0) > 0 then return Finish() end   -- chat says some came through
+            buy.state = "searching"
             buy.message = "The purchase failed (someone may have bought them first). Looking again..."
-            if item then item.tries = 0 end
-            Search()
+            AfterPurchase()   -- what's missing now, then search again
         end
     elseif event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
-        if buy.state == "buying" and buy.pending then
-            buy.bought = buy.bought + (buy.pending.quantity or 0)
-            buy.spent = buy.spent + (buy.pending.price or 0)
-            buy.pending = nil
-            buy.state = "searching"
-            Notify()
-            C_Timer.After(0.6, AfterPurchase)
-        end
+        if buy.state == "buying" and buy.pending and (a == nil or a == buy.pending.auctionID) then Confirmed() end
     elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
         if buy.state == "buying" or buy.state == "quoting" then
+            if buy.state == "buying" and (buy.got or 0) > 0 then return Finish() end
             buy.pending = nil
+            buy.state = "searching"
             buy.message = "The auction house refused that one. Looking again..."
-            if item then item.tries = 0 end
-            Search()
+            AfterPurchase()   -- what's missing now, then search again
         end
     end
 end)
