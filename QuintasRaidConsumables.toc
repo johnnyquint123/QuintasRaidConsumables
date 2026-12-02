@@ -3,7 +3,7 @@
 ## Notes: Your raid consumables: bags, bank, what's missing, Auctionator prices, and buying it at the auction house
 ## Author: Quinta
 ## IconTexture: Interface\AddOns\QuintasRaidConsumables\Media\Icon
-## Version: 1.0.0
+## Version: 1.0.1
 ## SavedVariables: QuintasRaidConsumablesDB
 ## OptionalDeps: Auctionator, EllesmereUI
 
