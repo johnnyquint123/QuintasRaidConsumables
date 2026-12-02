@@ -1,0 +1,14 @@
+## Interface: 16001
+## Title: Quinta's Raid Consumables
+## Notes: Your raid consumables: bags, bank, what's missing, Auctionator prices, and buying it at the auction house
+## Author: Quinta
+## IconTexture: Interface\AddOns\QuintasRaidConsumables\Media\Icon
+## Version: 1.0.0
+## SavedVariables: QuintasRaidConsumablesDB
+## OptionalDeps: Auctionator, EllesmereUI
+
+Core.lua
+ConsumableData.lua
+Consumables.lua
+AHBuy.lua
+ConsumablesWindow.lua
