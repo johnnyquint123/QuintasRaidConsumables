@@ -1693,16 +1693,11 @@ local function BuildBarOptions()
     fontDrop:SetupMenu(function(_, root)
         if root.SetScrollMode then root:SetScrollMode(360) end
         for _, f in ipairs(QPP:BuffBarFonts()) do
-            local radio = root:CreateRadio(f.label,
+            -- (no preview of each font in the list: the game's menus don't allow SetFont on
+            -- their buttons, and trying it raised an error each time the list opened)
+            root:CreateRadio(f.label,
                 function() return QPP:BuffBarOption("font") == f.key end,
                 function() QPP:SetBuffBarOption("font", f.key) end)
-            -- each name in its own font
-            if f.path and radio and radio.AddInitializer then
-                radio:AddInitializer(function(button)
-                    local fs = button.fontString or (button.GetFontString and button:GetFontString())
-                    if fs then pcall(fs.SetFont, fs, f.path, 12, "") end
-                end)
-            end
         end
     end)
     local outlineLabel = content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
