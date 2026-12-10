@@ -289,8 +289,10 @@ for _, cat in ipairs(QPP.consumablePresets) do
         sectionKeys[cat.section] = true
     end
 end
-QPP.consSections[#QPP.consSections + 1] = { key = "other", label = "Other" }
-sectionKeys.other = true
+if not sectionKeys.other then   -- the ready-made list may have its own "Other" category
+    QPP.consSections[#QPP.consSections + 1] = { key = "other", label = "Other" }
+    sectionKeys.other = true
+end
 local OLD_SECTIONS = { oils = "weapon" }   -- from when there were four sections ("misc" = work it out)
 
 -- Section for an item: your choice, else the ready-made list's, else by item type and name
@@ -538,7 +540,21 @@ function QPP:StackingNotes(id)
                 lines[#lines + 1] = ("|cffff9933Only %s: this or %s.|r"):format(what, table.concat(same, ", "))
             end
         end
-        -- elixirs and jujus: each stat counts once, the biggest
+        -- elixirs and jujus: each stat counts once, the biggest. With the same amount, one of
+        -- the two counts: the one that gives more besides (crit, other stats) keeps it, so the
+        -- plainer one is the one shown as adding nothing (Grizzly over Greater Strength).
+        local function Extras(s)
+            local n = s.crit and 1 or 0
+            for _ in pairs(s.stats or {}) do n = n + 1 end
+            return n
+        end
+        local function Beats(o, s, theirs, amount)
+            if theirs > amount then return true end
+            if theirs < amount then return false end
+            local a, b = Extras(s), Extras(me)
+            if a ~= b then return a > b end
+            return o < id   -- same again: the lower item ID keeps it, so it's always the same one
+        end
         if me.stats then
             local lost, kept = {}, false
             for stat, amount in pairs(me.stats) do
@@ -546,7 +562,7 @@ function QPP:StackingNotes(id)
                 for _, o in ipairs(others) do
                     local s = self.stacking[o]
                     local theirs = s.stats and s.stats[stat]
-                    if theirs and theirs >= amount and theirs > best and s.group ~= me.group then
+                    if theirs and theirs > best and s.group ~= me.group and Beats(o, s, theirs, amount) then
                         best = theirs
                         beaten = ("%s (%s %d)"):format(ItemLabel(o), STAT_TEXT[stat] or stat, theirs)
                     end

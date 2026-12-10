@@ -1,7 +1,8 @@
 -- Quinta's Raid Consumables
 -- Ready-made raid consumables for WoW Forever, by category. Only things you can get in
 -- Forever right now: checked against a full auction house scan (2 Dec 2026, Auctionator's
--- data since launch); anything never posted there is left out.
+-- data since launch); anything never posted there is left out. Compared with Wowhead's
+-- Forever consumables and stacking guide and its per-spec consumables pages (8 Dec 2026).
 -- The window also hides anything the game says doesn't exist, and engineering items you
 -- can't use. Soulbound items are counted like the rest but never bought.
 -- Only the highest tier of each kind is listed (Dense Sharpening Stone, not Solid; Major
@@ -57,6 +58,7 @@ QPP.consumablePresets = {
         { 13445,  "Elixir of Greater Defense", 4, 60 },
         { 3826,   "Troll's Blood Elixir", 4, 60 },
         { 9088,   "Gift of Arthas", 4, 30 },
+        { 247755, "Elixir of Minor Force", 4, 30 },
         { 12820,  "Winterfall Firewater", 6, 20 },
     } },
     { category = "Potions", section = "potions", items = {
@@ -69,12 +71,16 @@ QPP.consumablePresets = {
         { 250949, "Major Mender's Potion", 5 },
         { 13442,  "Mighty Rage Potion", 5, nil, { "WARRIOR", "DRUID" } },
         { 250953, "Dragonfire Potion", 3 },
+        { 250951, "Caustic Smog Potion", 3 },
+        { 250950, "Potion of Venomous Blood", 3 },
         { 250954, "Potion of Elemental Purging", 3, 5 },
         { 250955, "Potion of Beast Slaying", 3, 5 },
         { 9224,   "Potion of Demon Slaying", 3, 5 },
         { 13455,  "Greater Stoneshield Potion", 3, 2 },
         { 5634,   "Free Action Potion", 3 },
         { 3387,   "Limited Invulnerability Potion", 2 },
+        { 2459,   "Swiftness Potion", 2 },
+        { 9172,   "Invisibility Potion", 2 },
         { 9036,   "Magic Resistance Potion", 2, 3 },
         { 20520,  "Dark Rune", 5 },
         { 7676,   "Thistle Tea", 5, nil, { "ROGUE", "DRUID" } },
@@ -97,14 +103,18 @@ QPP.consumablePresets = {
         { 250068, "Savory Turtle Stew", 10 },
         { 250081, "Clam Linguine", 10 },
         { 250071, "Steaming Stag Steak", 10 },
+        { 20452,  "Smoked Desert Dumplings", 10 },
         { 250070, "Bear Bruscitti", 10 },
         { 250072, "Swiftstrike Steak", 10 },
         { 250069, "Flank au Poivre", 10 },
         { 250075, "Prehistoric Pulled Raptor", 10 },
         { 250067, "Bat Hachee", 10 },
         { 249876, "Wicked Smoothie", 10 },
+        { 18254,  "Runn Tum Tuber Surprise", 10, 15 },
+        { 286152, "Plated Armorfish", 10, 15 },
         { 21151,  "Rumsey Rum Black Label", 5, 15 },
         { 8766,   "Morning Glory Dew", 20 },
+        { 13724,  "Enriched Manna Biscuit", 20 },
     } },
     { category = "Weapon buffs", section = "weapon", items = {
         { 12404, "Dense Sharpening Stone", 10, 30 },
@@ -146,15 +156,21 @@ QPP.consumablePresets = {
         { 260817, "EZ-Thro Dark Bomb", 10 },
         { 260816, "EZ-Thro Thorium Grenade", 10 },
         { 260814, "SAF-T Clever Dynamite", 10 },
+        { 18588,  "Ez-Thro Dynamite II", 10 },
         { 10646,  "Goblin Sapper Charge", 10, nil, nil, 205 },
         { 15993,  "Thorium Grenade", 10, nil, nil, 260 },
         { 16005,  "Dark Iron Bomb", 10, nil, nil, 285 },
         { 18641,  "Dense Dynamite", 20, nil, nil, 250 },
         { 284869, "Unsanctified Grenade", 10 },
         { 4395,   "Goblin Land Mine", 5, nil, nil, 195 },
+        { 16023,  "Masterwork Target Dummy", 2, nil, nil, 275 },
     } },
     -- filled in below from the class reagents; the ready-made list shows your class's only
     { category = "Class reagents", section = "reagents", items = {} },
+    -- what fits none of the above; the window's "Other" section, always last
+    { category = "Other", section = "other", items = {
+        { 10305, "Scroll of Protection IV", 4, 30 },
+    } },
 }
 
 -- The quests behind the jujus: what one turn-in takes (mats = { itemID, count }) and how many
@@ -274,6 +290,7 @@ QPP.stacking = {
     [250068] = { group = "food" },   -- Savory Turtle Stew
     [250081] = { group = "food" },   -- Clam Linguine
     [250071] = { group = "food" },   -- Steaming Stag Steak
+    [20452] = { group = "food" },   -- Smoked Desert Dumplings
     [250070] = { group = "food" },   -- Bear Bruscitti
     [250072] = { group = "food" },   -- Swiftstrike Steak
     [250069] = { group = "food" },   -- Flank au Poivre
@@ -281,6 +298,8 @@ QPP.stacking = {
     [250066] = { group = "food" },   -- Soaring Pamplona
     [250067] = { group = "food" },   -- Bat Hachee
     [249876] = { group = "food" },   -- Wicked Smoothie
+    [18254] = { group = "food" },   -- Runn Tum Tuber Surprise
+    [286152] = { group = "food" },   -- Plated Armorfish
     [21151] = { group = "rum" },   -- Rumsey Rum Black Label
     [18284] = { group = "rum" },   -- Kreeg's Stout Beatdown
     [12451] = { stats = { str = 30 } },   -- Juju Power
