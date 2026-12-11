@@ -8,7 +8,8 @@ local _, QPP = ...
 
 local CALLER = "Quinta's Raid Consumables"   -- how we introduce ourselves to Auctionator
 
-local OPTION_DEFAULTS = { openAtBank = true, openAtAH = true, autoConfirm = true, listName = "QPP Raid Consumables" }
+local OPTION_DEFAULTS = { openAtBank = true, openAtAH = true, autoConfirm = true, listName = "QPP Raid Consumables",
+                          combatLog = true }
 
 local bankOpen, ahOpen = false, false
 
@@ -618,11 +619,56 @@ local function MailDB()
     return c.mail
 end
 
-function QPP:IsMailOpen() return mailOpen end
+-- Is the mailbox really open? Not only from MAIL_SHOW and MAIL_CLOSED: the game is asked too.
+-- A scan while you're away from the mailbox reads the inbox as it was last time, and that
+-- wiped what you had just won at the auction house (it came back to buy after the next
+-- purchase).
+local function MailboxOpen()
+    if not mailOpen then return false end
+    local asked = false
+    local pim = C_PlayerInteractionManager
+    local kind = Enum and Enum.PlayerInteractionType and Enum.PlayerInteractionType.MailInfo
+    if pim and pim.IsInteractingWithNpcOfType and kind then
+        local ok, yes = pcall(pim.IsInteractingWithNpcOfType, kind)
+        if ok and not (issecretvalue and issecretvalue(yes)) then
+            if yes then return true end
+            asked = true
+        end
+    end
+    if MailFrame and MailFrame.IsShown then
+        if MailFrame:IsShown() then return true end
+        asked = true
+    end
+    if asked then
+        mailOpen = false
+        QPP:Trace("mailbox was still marked open, but it isn't: marked closed")
+        return false
+    end
+    return true   -- nothing to ask: the events have it
+end
+
+-- A short trace of purchases and Mail changes, kept in the saved settings (consTrace) for
+-- checking what happened (newest first)
+function QPP:Trace(fmt, ...)
+    if not self.db then return end
+    local ok, text = pcall(string.format, fmt, ...)
+    local log = self.db.consTrace or {}
+    table.insert(log, 1, date("%H:%M:%S") .. string.format(" %.1f ", GetTime() % 1000) .. (ok and text or fmt))
+    while #log > 120 do table.remove(log) end
+    self.db.consTrace = log
+end
+
+local function MailLog(what, id, before, after)
+    QPP:Trace("mail %s: %s %s -> %s (mail frame %s, auction house %s)", what, QPP:ConsumableInfo(id) or tostring(id),
+        tostring(before or 0), tostring(after or 0),
+        tostring((MailFrame and MailFrame.IsShown and MailFrame:IsShown()) and true or false), tostring(ahOpen))
+end
+
+function QPP:IsMailOpen() return MailboxOpen() end
 function QPP:MailSeenAt() return self:ConsDB().mailSeenAt end
 
 local function ScanMail()
-    if not mailOpen or not GetInboxNumItems then return end
+    if not MailboxOpen() or not GetInboxNumItems then return end
     local counts = {}
     for i = 1, GetInboxNumItems() or 0 do
         -- cash on delivery: not yours until you pay, so not counted
@@ -635,9 +681,13 @@ local function ScanMail()
         end
     end
     local mail = MailDB()
-    for k in pairs(mail) do mail[k] = nil end
+    local before = {}
+    for k, v in pairs(mail) do before[k] = v; mail[k] = nil end
     for _, e in ipairs(QPP:GetConsumables()) do
         if counts[e.id] then mail[e.id] = counts[e.id] end
+    end
+    for _, e in ipairs(QPP:GetConsumables()) do
+        if before[e.id] ~= mail[e.id] then MailLog("inbox", e.id, before[e.id], mail[e.id]) end
     end
     QPP:ConsDB().mailSeenAt = time()
 end
@@ -647,8 +697,9 @@ end
 function QPP:AddWonToMail(id, count)
     if not id or not count or count <= 0 or not self:FindConsumable(id) then return false end
     local mail = MailDB()
+    MailLog("won", id, mail[id], (mail[id] or 0) + count)
     mail[id] = (mail[id] or 0) + count
-    if mailOpen then C_Timer.After(2, ScanMail) end   -- the inbox has the real number
+    if MailboxOpen() then C_Timer.After(2, ScanMail) end   -- the inbox has the real number
     self:RefreshConsumables()
     return true
 end
@@ -1223,13 +1274,18 @@ function QPP:PlanBankMove(direction, all)
         local inBags = bagIndex[e.id] and bagIndex[e.id].count or 0
         local inBank = bankIndex[e.id] and bankIndex[e.id].count or 0
         local amount
-        if direction == "out" and all then
+        if direction == "out" and all and all ~= "extra" then
             amount = inBank
         elseif direction == "out" then
             local charges = self:ConsumableCharges(e.id)
             local inMail = (MailDB()[e.id] or 0) * charges   -- on its way to your bags
             local missing = math.max(0, self:ConsumableWant(e) - (charges > 1 and ItemCount(e.id, false, true) or inBags) - inMail)
-            amount = e.skip and 0 or math.min(inBank, math.ceil(missing / charges))
+            local forRaid = math.min(inBank, math.ceil(missing / charges))
+            if all == "extra" then
+                amount = e.skip and 0 or inBank - forRaid   -- only what's over the raid's need
+            else
+                amount = e.skip and 0 or forRaid
+            end
         else
             amount = inBags
         end
@@ -1355,6 +1411,7 @@ function QPP:StartBankMove(direction, all)
     local plan = self:PlanBankMove(direction, all)
     if #plan.tasks == 0 then
         if direction == "out" then
+            if all == "extra" then return false, "No surplus in the bank: only what your raid needs is there." end
             return false, all and "Nothing from your list is in the bank." or "Nothing to take out of the bank: your raid needs are covered."
         end
         return false, "Nothing from your list is in your bags."
@@ -1513,6 +1570,7 @@ events:SetScript("OnEvent", function(_, event, unit)
         C_Timer.After(1, function() learnQueued = false; LearnDurations() end)
         return
     elseif event == "BANKFRAME_OPENED" then
+        mailOpen = false   -- one of these at a time: the mailbox is closed now
         bankOpen = true
         SnapshotBank()
         if QPP:ConsOption("openAtBank") and QPP.ShowConsumablesWindow then QPP:ShowConsumablesWindow("bank") end
@@ -1523,22 +1581,26 @@ events:SetScript("OnEvent", function(_, event, unit)
         if move.active then FinishMove("Stopped: the bank was closed.") end
         if QPP.HideConsumablesWindow then QPP:HideConsumablesWindow("bank") end
     elseif event == "AUCTION_HOUSE_SHOW" then
+        QPP:Trace("auction house opened (mailbox marked open: %s)", tostring(mailOpen))
+        mailOpen = false
         ahOpen = true
         if QPP:ConsOption("openAtAH") and QPP.ShowConsumablesWindow then QPP:ShowConsumablesWindow("ah") end
     elseif event == "AUCTION_HOUSE_CLOSED" then
         ahOpen = false
         if QPP.HideConsumablesWindow then QPP:HideConsumablesWindow("ah") end
     elseif event == "MAIL_SHOW" then
+        QPP:Trace("mailbox opened")
         mailOpen = true   -- counted once the inbox has loaded (MAIL_INBOX_UPDATE)
         return
     elseif event == "MAIL_INBOX_UPDATE" then
         if not mailOpen then return end
         ScanMail()
     elseif event == "MAIL_CLOSED" then
+        if mailOpen then QPP:Trace("mailbox closed") end
         mailOpen = false
     elseif (event == "BAG_UPDATE_DELAYED" or event == "PLAYERBANKSLOTS_CHANGED") and bankOpen then
         SnapshotBank()
     end
-    if event == "BAG_UPDATE_DELAYED" and mailOpen then ScanMail() end
+    if event == "BAG_UPDATE_DELAYED" and MailboxOpen() then ScanMail() end
     QPP:RefreshConsumables()
 end)

@@ -79,7 +79,8 @@ local function EatsForBuff(id)
     return eatsForBuff[id]
 end
 
--- the items for the bar: your list's lasting buffs, by category in the window's order (flasks,
+-- the items for the bar: your list's lasting buffs that are ticked (unticked ones aren't on
+-- the bar), by category in the window's order (flasks,
 -- elixirs, potions, protection potions, food, weapon buffs, ...); in a category, the window's
 -- own order: yours when it's sorted "Your order", otherwise by name (the bar doesn't follow
 -- the number columns, or its buttons would keep moving)
@@ -88,7 +89,7 @@ local function BarItems()
     for i, sec in ipairs(QPP.consSections) do order[sec.key] = i end
     local byName = QPP:GetConsSort() ~= "manual"
     for i, e in ipairs(QPP:GetConsumables()) do
-        if QPP:ConsumableDuration(e.id) then
+        if not e.skip and QPP:ConsumableDuration(e.id) then
             list[#list + 1] = { entry = e, pos = i, sec = order[QPP:ConsumableSection(e)] or 99,
                                 name = byName and strlower(QPP:ConsumableInfo(e.id) or "") or nil }
         end

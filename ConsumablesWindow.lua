@@ -1177,8 +1177,11 @@ local function Build()
     buyBar.takeAll = BankButton("Take all", 80, "out", true, buyBar.put, "Take all",
         "Takes everything on your list out of the bank. "
         .. "Checks your bag space first: whatever doesn't fit stays in the bank.")
-    buyBar.take = BankButton("Take for raid", 110, "out", false, buyBar.takeAll, "Take for raid",
-        "Takes out what each item still needs for your raid time (the yellow numbers in Bank), up to your Want. "
+    buyBar.takeExtra = BankButton("Take surplus", 104, "out", "extra", buyBar.takeAll, "Take surplus",
+        "Takes only the surplus, what's over your raid time's need: need 10, have 13, it takes the 3. "
+        .. "Unticked items stay in the bank. Checks your bag space first: whatever doesn't fit stays in the bank.")
+    buyBar.take = BankButton("Take for raid", 110, "out", false, buyBar.takeExtra, "Take for raid",
+        "Takes out what each ticked item still needs for your raid time (the yellow numbers in Bank), up to your Want. "
         .. "Checks your bag space first: whatever doesn't fit stays in the bank.")
 
     buyBar.text = buyBar:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
@@ -1205,11 +1208,13 @@ local function UpdateBankBar()
     buyBar.icon:Hide()
     buyBar.stop:SetShown(m.active)
     buyBar.take:Show()
+    buyBar.takeExtra:Show()
     buyBar.takeAll:Show()
     buyBar.put:Show()
     buyBar.text:SetPoint("RIGHT", buyBar.take, "LEFT", -6, 0)
     if m.active then
         buyBar.take:Disable()
+        buyBar.takeExtra:Disable()
         buyBar.takeAll:Disable()
         buyBar.put:Disable()
         buyBar.text:SetText(("%s... %d of %d"):format(m.direction == "out" and "Taking out" or "Putting back",
@@ -1217,11 +1222,14 @@ local function UpdateBankBar()
         return
     end
     local out, outAll, back = QPP:PlanBankMove("out"), QPP:PlanBankMove("out", true), QPP:PlanBankMove("in")
+    local outExtra = QPP:PlanBankMove("out", "extra")
     buyBar.take:SetEnabled(out.total > 0)
+    buyBar.takeExtra:SetEnabled(outExtra.total > 0)
     buyBar.takeAll:SetEnabled(outAll.total > 0)
     buyBar.put:SetEnabled(back.total > 0)
     buyBar.take.short, buyBar.takeAll.short, buyBar.put.short = out.slotsShort, outAll.slotsShort, back.slotsShort
-    buyBar.takeAll.count = outAll.total
+    buyBar.takeExtra.short = outExtra.slotsShort
+    buyBar.takeAll.count, buyBar.takeExtra.count = outAll.total, outExtra.total
     -- free slots on each side, and how many each button would fill
     local function Side(label, free, plan, verb)
         local t = ("%s: |cffffffff%d|r free slot%s"):format(label, free, free == 1 and "" or "s")
@@ -1243,6 +1251,7 @@ function QPP:UpdateBuyBar()
     for _, row in ipairs(itemRows) do RefreshRowBuy(row) end
     if self:IsBankOpen() and not self:CanBuyHere() then return UpdateBankBar() end
     buyBar.take:Hide()
+    buyBar.takeExtra:Hide()
     buyBar.takeAll:Hide()
     buyBar.put:Hide()
     buyBar.main:Show()
@@ -1515,9 +1524,26 @@ local function BuildOptions()
     barHint:SetPoint("TOPLEFT", barMore, "BOTTOMLEFT", 0, -4)
     barHint:SetText("Rows, size, spacing, moving it and more. /qrc buffs shows or hides it.")
 
+    -- combat log
+    local logHead = UI.Header(panel, "Combat log")
+    logHead:SetPoint("TOPLEFT", barHint, "BOTTOMLEFT", 0, -22)
+    local logCheck = UI.Check(panel, "Turn the combat log on in raids (for Warcraft Logs and statistics)",
+        function() return QPP:ConsOption("combatLog") end,
+        function(on)
+            QPP:SetConsOption("combatLog", on)
+            if QPP.CheckCombatLog then QPP:CheckCombatLog() end
+        end)
+    logCheck:SetPoint("TOPLEFT", logHead, "BOTTOMLEFT", -4, -4)
+    local logHint = panel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    logHint:SetPoint("TOPLEFT", logCheck, "BOTTOMLEFT", 30, 0)
+    logHint:SetWidth(520)
+    logHint:SetJustifyH("LEFT")
+    logHint:SetText("Starts when you enter a raid (with Advanced Combat Logging), stops when you leave the raid group. "
+        .. "Let only one addon control logging. /qrc log shows what it's doing.")
+
     -- EllesmereUI look
     local looks = UI.Header(panel, "Look")
-    looks:SetPoint("TOPLEFT", barHint, "BOTTOMLEFT", 0, -22)
+    looks:SetPoint("TOPLEFT", logHint, "BOTTOMLEFT", -26, -22)
     local installed = QPP:EUIInstalled()
     local reloadNote
     local eui = UI.Check(panel, "Use EllesmereUI's look (window, buttons, accent colour and font)",

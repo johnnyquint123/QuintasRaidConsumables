@@ -125,6 +125,7 @@ local function Begin()
     end
     local i = QPP:FindConsumable(item.id)
     item.need = i and QPP:ConsumableBuyNeed(QPP:GetConsumables()[i]) or 0
+    QPP:Trace("buy list: %s, %d missing", QPP:ConsumableInfo(item.id) or item.id, item.need)
     if item.need <= 0 then return false end
     item.name = QPP:ConsumableInfo(item.id)
     item.tries, item.keyWaits, item.throttleWaits, item.qty, item.auction, item.mode = 0, 0, 0, nil, nil, nil
@@ -162,6 +163,10 @@ local function Finish()
         credit[item.id] = { qty = left + missing, untilT = GetTime() + CREDIT_FOR }
     end
     local got = (buy.got or 0) + missing
+    if item then
+        QPP:Trace("purchase done: %s, %d from chat, %d counted without it", QPP:ConsumableInfo(item.id) or item.id,
+            buy.got or 0, missing)
+    end
     buy.bought = buy.bought + got
     if got > 0 then buy.spent = buy.spent + (buy.paid or 0) end
     buy.pending, buy.message = nil, nil
@@ -172,6 +177,8 @@ end
 
 -- The click went through: wait for the word (the game's event, and the chat line)
 local function BeginPurchase(qty, price)
+    local cur = Current()
+    QPP:Trace("paid: %s x%d", cur and (QPP:ConsumableInfo(cur.id) or cur.id) or "?", qty or 0)
     buy.state, buy.message = "buying", nil
     buy.expect, buy.got, buy.paid, buy.confirmed = qty or 0, 0, price, false
     buy.purchase = (buy.purchase or 0) + 1
@@ -181,6 +188,7 @@ local function BeginPurchase(qty, price)
         if buy.purchase ~= p or buy.state ~= "buying" then return end
         if (buy.got or 0) > 0 then return Finish() end
         -- no word at all: don't guess, and don't offer it again by itself
+        QPP:Trace("no word on the purchase: asking you to look again")
         buy.state, buy.message = "unsure", nil
         Notify()
     end)
@@ -188,6 +196,7 @@ end
 
 -- The game's event: it went through. Count it once the chat line is in (or soon anyway)
 local function Confirmed()
+    QPP:Trace("game: purchase went through (state %s)", buy.state)
     if buy.state ~= "buying" then return end
     buy.confirmed = true
     if (buy.got or 0) >= (buy.expect or 0) then return Finish() end
@@ -268,6 +277,7 @@ end
 local function OnAuctionWon(msg)
     local id, count = QPP:ParseAuctionWon(msg)
     if not id then return end
+    QPP:Trace("chat: won %s x%d (state %s)", QPP:ConsumableInfo(id) or id, count, buy.state)
     local c = credit[id]
     if c and c.untilT > GetTime() and c.qty > 0 then   -- already counted (from the game's event)
         local used = math.min(c.qty, count)
@@ -306,6 +316,7 @@ function QPP:StartBuying(onlyID)
         end
     end
     if #buy.queue == 0 then return false, "Nothing to buy." end
+    QPP:Trace("buy all missing: %d item(s)", #buy.queue)
     buy.index, buy.bought, buy.spent, buy.message = 0, 0, 0, nil
     buy.state = "searching"
     Next()
@@ -411,6 +422,7 @@ function QPP:QuickBuy(id)
     if buy.state == "buying" then return false, WAIT_TEXT end
     local i = self:FindConsumable(id)
     local need = i and self:ConsumableBuyNeed(self:GetConsumables()[i]) or 0
+    self:Trace("row Buy: %s, %d missing", self:ConsumableInfo(id) or id, need)
     if need <= 0 then
         if i and self:ConsumableSoulbound(id) then return false, "That one is soulbound: it can't be bought." end
         return false, "Nothing to buy."
@@ -582,8 +594,13 @@ for _, ev in ipairs({ "AUCTION_HOUSE_THROTTLED_SYSTEM_READY", "COMMODITY_SEARCH_
                       "ADDON_ACTION_BLOCKED", "CHAT_MSG_SYSTEM" }) do
     pcall(events.RegisterEvent, events, ev)
 end
+local TRACED = { COMMODITY_PURCHASE_SUCCEEDED = true, COMMODITY_PURCHASE_FAILED = true,
+    AUCTION_HOUSE_PURCHASE_COMPLETED = true, AUCTION_HOUSE_SHOW_ERROR = true, ADDON_ACTION_BLOCKED = true }
 events:SetScript("OnEvent", function(_, event, a, b)
     local item = Current()
+    if TRACED[event] and (event ~= "ADDON_ACTION_BLOCKED" or a == addonName) then
+        QPP:Trace("event %s (state %s)", event, buy.state)
+    end
     if event == "CHAT_MSG_SYSTEM" then
         OnAuctionWon(a)
     elseif event == "ADDON_ACTION_BLOCKED" then
