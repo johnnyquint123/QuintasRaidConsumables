@@ -8,8 +8,7 @@ local _, QPP = ...
 
 local CALLER = "Quinta's Raid Consumables"   -- how we introduce ourselves to Auctionator
 
-local OPTION_DEFAULTS = { openAtBank = true, openAtAH = true, autoConfirm = true, listName = "QPP Raid Consumables",
-                          combatLog = true }
+local OPTION_DEFAULTS = { openAtBank = true, openAtAH = true, autoConfirm = true, listName = "QPP Raid Consumables" }
 
 local bankOpen, ahOpen = false, false
 

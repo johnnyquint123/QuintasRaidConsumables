@@ -14,7 +14,6 @@ Works out how many consumables you need for your raid and keeps track of what yo
 - Bank: take out what the raid needs, only the surplus, or everything, and put it all back in one click
 - Auction house: buy everything missing or one item at a time, with Auctionator prices. It never buys the same thing twice
 - Crafting: the mats and what they cost under each craftable item, a Buy mats button, and green names for what you can craft
-- Turns the combat log on in raids, for Warcraft Logs
 - Optional EllesmereUI look
 
 ---
@@ -31,8 +30,6 @@ It counts what's in your bags, bank and mailbox and shows what's missing. It com
 
 **Crafting:** craftable items get a second line with what one craft takes, what the mats for one cost next to the item's own price (green when crafting is cheaper), and what the mats for the missing ones still cost. At the auction house a Buy mats button on that line buys them, minus what you already have in your bags, bank and mail. Vials are left out, since vendors sell them. Items you can craft show their name in green: open each of your profession windows once so the addon can see which recipes you know.
 
-**Combat log:** when you enter a raid it turns on Advanced Combat Logging and the combat log, for Warcraft Logs or your own statistics. It keeps logging the whole raid night, also while you run back from the graveyard, and stops when you leave the raid group. A log you or another addon started is left alone. You can turn this off in the settings.
-
 If you use EllesmereUI, there's an option to match its look.
 
 ## Commands
@@ -40,7 +37,6 @@ If you use EllesmereUI, there's an option to match its look.
 - `/qrc` opens and closes the window
 - `/qrc buffs` shows or hides the buff bar
 - `/qrc unlock` and `/qrc lock` let you move the buff bar
-- `/qrc log` shows whether the combat log is on
 - `/qrc settings` opens the settings
 
 Auctionator and EllesmereUI are optional.

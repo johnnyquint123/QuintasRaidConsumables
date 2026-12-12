@@ -3,7 +3,7 @@
 ## Notes: Your raid consumables: bags, bank, what's missing, Auctionator prices, buying it at the auction house, and a buff bar to use and refresh your buffs
 ## Author: Quinta
 ## IconTexture: Interface\AddOns\QuintasRaidConsumables\Media\Icon
-## Version: 1.1.6
+## Version: 1.1.7
 ## SavedVariables: QuintasRaidConsumablesDB
 ## OptionalDeps: Auctionator, EllesmereUI
 
@@ -13,4 +13,3 @@ Consumables.lua
 AHBuy.lua
 ConsumablesWindow.lua
 BuffBar.lua
-CombatLog.lua

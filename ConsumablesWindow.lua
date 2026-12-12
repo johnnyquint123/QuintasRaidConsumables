@@ -1678,26 +1678,9 @@ local function BuildOptions()
     barHint:SetPoint("TOPLEFT", barMore, "BOTTOMLEFT", 0, -4)
     barHint:SetText("Rows, size, spacing, moving it and more. /qrc buffs shows or hides it.")
 
-    -- combat log
-    local logHead = UI.Header(panel, "Combat log")
-    logHead:SetPoint("TOPLEFT", barHint, "BOTTOMLEFT", 0, -22)
-    local logCheck = UI.Check(panel, "Turn the combat log on in raids (for Warcraft Logs and statistics)",
-        function() return QPP:ConsOption("combatLog") end,
-        function(on)
-            QPP:SetConsOption("combatLog", on)
-            if QPP.CheckCombatLog then QPP:CheckCombatLog() end
-        end)
-    logCheck:SetPoint("TOPLEFT", logHead, "BOTTOMLEFT", -4, -4)
-    local logHint = panel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-    logHint:SetPoint("TOPLEFT", logCheck, "BOTTOMLEFT", 30, 0)
-    logHint:SetWidth(520)
-    logHint:SetJustifyH("LEFT")
-    logHint:SetText("Starts when you enter a raid (with Advanced Combat Logging), stops when you leave the raid group. "
-        .. "Let only one addon control logging. /qrc log shows what it's doing.")
-
     -- EllesmereUI look
     local looks = UI.Header(panel, "Look")
-    looks:SetPoint("TOPLEFT", logHint, "BOTTOMLEFT", -26, -22)
+    looks:SetPoint("TOPLEFT", barHint, "BOTTOMLEFT", 0, -22)
     local installed = QPP:EUIInstalled()
     local reloadNote
     local eui = UI.Check(panel, "Use EllesmereUI's look (window, buttons, accent colour and font)",

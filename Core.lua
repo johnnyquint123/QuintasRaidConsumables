@@ -27,7 +27,7 @@ SlashCmdList.QUINTASRAIDCONSUMABLES = function(msg)
     elseif QPP.commands[cmd] then
         QPP.commands[cmd](rest)
     else
-        QPP:Print("/qrc opens and closes the window, /qrc buffs the buff bar (/qrc unlock to move it), /qrc log the combat log, /qrc settings the settings.")
+        QPP:Print("/qrc opens and closes the window, /qrc buffs the buff bar (/qrc unlock to move it), /qrc settings the settings.")
     end
 end
 
