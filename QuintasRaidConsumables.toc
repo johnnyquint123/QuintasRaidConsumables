@@ -8,6 +8,7 @@
 ## OptionalDeps: Auctionator, EllesmereUI
 
 Core.lua
+ClassicLook.lua
 ConsumableData.lua
 Consumables.lua
 AHBuy.lua

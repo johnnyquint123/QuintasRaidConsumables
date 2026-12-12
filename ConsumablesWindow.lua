@@ -1602,48 +1602,69 @@ QPP.commands.cons = function() QPP:ToggleConsumablesWindow() end
 ---------------------------------------------------------------------------
 -- Settings page: Options > AddOns > Quinta's Raid Consumables
 ---------------------------------------------------------------------------
+-- Two columns of sections. In the classic look each section sits in a metal box (UI.Section);
+-- tick-box labels wrap at WRAP so they stay inside their column.
+local COL2 = 300   -- x of the right-hand column
+local WRAP = 225   -- tick-box label width
+
 local function BuildOptions()
     local UI = QPP.UI
     local panel = CreateFrame("Frame")
     panel.name = "Consumables"
 
-    local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-    title:SetPoint("TOPLEFT", 16, -16)
-    title:SetText("Consumables")
+    local logo = panel:CreateTexture(nil, "ARTWORK")
+    logo:SetSize(44, 44)
+    logo:SetPoint("TOPLEFT", 16, -16)
+    logo:SetTexture("Interface\\AddOns\\QuintasRaidConsumables\\Media\\Icon")
+    local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalHuge")
+    title:SetPoint("TOPLEFT", logo, "TOPRIGHT", 12, -2)
+    title:SetText("Quinta's Raid Consumables")
+    local version = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("QuintasRaidConsumables", "Version")
+    if version then
+        local v = panel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+        v:SetPoint("BOTTOMLEFT", title, "BOTTOMRIGHT", 8, 2)
+        v:SetText("v" .. version)
+    end
     local sub = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
-    sub:SetWidth(560)
+    sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -4)
+    sub:SetWidth(520)
     sub:SetJustifyH("LEFT")
     sub:SetText("Your raid consumables: what's in your bags, bank and mail, what's missing, and an Auctionator shopping list for the rest. The list is per character.")
 
+    -- left column: the window, buying
+    local winHead = UI.Header(panel, "Window")
+    winHead:SetPoint("TOPLEFT", 16, -100)
     local open = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-    open:SetSize(220, 24)
-    open:SetPoint("TOPLEFT", sub, "BOTTOMLEFT", 0, -16)
+    open:SetSize(220, 22)
+    open:SetPoint("TOPLEFT", winHead, "BOTTOMLEFT", 0, -8)
     open:SetText("Open the consumables window")
     open:SetScript("OnClick", function() QPP:ShowConsumablesWindow() end)
-
     local atBank = UI.Check(panel, "Open it when I open my bank",
         function() return QPP:ConsOption("openAtBank") end,
-        function(on) QPP:SetConsOption("openAtBank", on) end)
-    atBank:SetPoint("TOPLEFT", open, "BOTTOMLEFT", -4, -14)
-
+        function(on) QPP:SetConsOption("openAtBank", on) end, WRAP)
+    atBank:SetPoint("TOPLEFT", open, "BOTTOMLEFT", -4, -6)
     local atAH = UI.Check(panel, "Open it when I open the auction house",
         function() return QPP:ConsOption("openAtAH") end,
-        function(on) QPP:SetConsOption("openAtAH", on) end)
+        function(on) QPP:SetConsOption("openAtAH", on) end, WRAP)
     atAH:SetPoint("TOPLEFT", atBank, "BOTTOMLEFT", 0, 0)
+    UI.Section(panel, winHead, atAH, nil, -4)
 
-    local autoPay = UI.Check(panel, "Buying: pay at once when the price is normal (no Confirm click)",
+    local buyHead = UI.Header(panel, "Auction house")
+    buyHead:SetPoint("TOPLEFT", atAH, "BOTTOMLEFT", 4, -40)
+    local autoPay = UI.Check(panel, "Pay at once when the price is normal (no Confirm click)",
         function() return QPP:ConsOption("autoConfirm") end,
-        function(on) QPP:SetConsOption("autoConfirm", on) end)
-    autoPay:SetPoint("TOPLEFT", atAH, "BOTTOMLEFT", 0, 0)
+        function(on) QPP:SetConsOption("autoConfirm", on) end, WRAP)
+    autoPay:SetPoint("TOPLEFT", buyHead, "BOTTOMLEFT", -4, -6)
     local autoHint = panel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-    autoHint:SetPoint("TOPLEFT", autoPay, "BOTTOMLEFT", 30, 0)
-    autoHint:SetWidth(520)
+    autoHint:SetPoint("TOPLEFT", autoPay, "BOTTOMLEFT", 30, -2)
+    autoHint:SetWidth(WRAP)
     autoHint:SetJustifyH("LEFT")
     autoHint:SetText("Normal = under 1.5 times Auctionator's usual price, and you have the gold. Higher, or no Auctionator price: you confirm it yourself.")
 
     local nameLabel = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    nameLabel:SetPoint("TOPLEFT", autoHint, "BOTTOMLEFT", -26, -14)
+    nameLabel:SetPoint("TOPLEFT", autoHint, "BOTTOMLEFT", -26, -10)
+    nameLabel:SetWidth(250)
+    nameLabel:SetJustifyH("LEFT")
     nameLabel:SetText("Auctionator shopping list name (replaced each time you make it):")
     local nameBox = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
     nameBox:SetSize(220, 20)
@@ -1657,30 +1678,33 @@ local function BuildOptions()
     end
     nameBox:SetScript("OnEnterPressed", SaveName)
     nameBox:SetScript("OnEditFocusLost", SaveName)
+    UI.Section(panel, buyHead, nameBox, nil, 6)
 
     local hint = panel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-    hint:SetPoint("TOPLEFT", nameBox, "BOTTOMLEFT", -6, -16)
-    hint:SetText("Shortcuts: /qrc opens and closes the window, /qrc buffs the buff bar")
+    hint:SetPoint("TOPLEFT", nameBox, "BOTTOMLEFT", -6, -30)
+    hint:SetText("/qrc opens and closes the window   /qrc buffs the buff bar   /qrc settings this page")
 
-    -- buff bar: its own page
+    -- right column: the buff bar (its own page), the look
     local barHead = UI.Header(panel, "Buff bar")
-    barHead:SetPoint("TOPLEFT", hint, "BOTTOMLEFT", 0, -22)
+    barHead:SetPoint("TOPLEFT", 16 + COL2, -100)
     local barShown = UI.Check(panel, "Show the buff bar (click a button to use the item, see how long each buff has left)",
         function() return QPP:BuffBarShown() end,
-        function(on) QPP:SetBuffBarShown(on) end)
-    barShown:SetPoint("TOPLEFT", barHead, "BOTTOMLEFT", -4, -4)
+        function(on) QPP:SetBuffBarShown(on) end, WRAP)
+    barShown:SetPoint("TOPLEFT", barHead, "BOTTOMLEFT", -4, -6)
     local barMore = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-    barMore:SetSize(180, 22)
-    barMore:SetPoint("TOPLEFT", barShown, "BOTTOMLEFT", 4, -4)
+    barMore:SetSize(160, 22)
+    barMore:SetPoint("TOPLEFT", barShown, "BOTTOMLEFT", 4, -6)
     barMore:SetText("Buff bar settings")
     barMore:SetScript("OnClick", function() QPP:OpenBuffBarSettings() end)
     local barHint = panel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-    barHint:SetPoint("TOPLEFT", barMore, "BOTTOMLEFT", 0, -4)
+    barHint:SetPoint("TOPLEFT", barMore, "BOTTOMLEFT", 0, -6)
+    barHint:SetWidth(250)
+    barHint:SetJustifyH("LEFT")
     barHint:SetText("Rows, size, spacing, moving it and more. /qrc buffs shows or hides it.")
+    UI.Section(panel, barHead, barHint)
 
-    -- EllesmereUI look
     local looks = UI.Header(panel, "Look")
-    looks:SetPoint("TOPLEFT", barHint, "BOTTOMLEFT", 0, -22)
+    looks:SetPoint("TOPLEFT", barHint, "BOTTOMLEFT", 0, -40)
     local installed = QPP:EUIInstalled()
     local reloadNote
     local eui = UI.Check(panel, "Use EllesmereUI's look (window, buttons, accent colour and font)",
@@ -1688,27 +1712,28 @@ local function BuildOptions()
         function(on)
             QPP.db.euiLook = on
             if reloadNote then reloadNote:Show() end
-        end)
-    eui:SetPoint("TOPLEFT", looks, "BOTTOMLEFT", -4, -4)
+        end, WRAP)
+    eui:SetPoint("TOPLEFT", looks, "BOTTOMLEFT", -4, -6)
     eui:SetEnabled(installed)
     local euiHint = panel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-    euiHint:SetPoint("TOPLEFT", eui, "BOTTOMLEFT", 30, 0)
-    euiHint:SetWidth(520)
+    euiHint:SetPoint("TOPLEFT", eui, "BOTTOMLEFT", 30, -2)
+    euiHint:SetWidth(WRAP)
     euiHint:SetJustifyH("LEFT")
     if not installed then
-        euiHint:SetText("EllesmereUI isn't installed (or is turned off), so the window keeps its own look.")
+        euiHint:SetText("EllesmereUI isn't installed (or is turned off), so the addon keeps the classic look.")
     elseif not QPP:EUISkinModule() then
-        euiHint:SetText("|cffffd100EllesmereUI's \"Blizzard Skins+\" module is off|r, so only EllesmereUI's accent colour is used. "
+        euiHint:SetText("Off: the classic look. |cffffd100EllesmereUI's \"Blizzard Skins+\" module is off|r, so with this on only EllesmereUI's accent colour is used. "
             .. "Turn that module on in your AddOns list for EllesmereUI's window, buttons and boxes too.")
     else
-        euiHint:SetText("EllesmereUI can also switch this off for this addon: Blizzard Skins+ > Window Skins > Third-Party Addons.")
+        euiHint:SetText("Off: the classic look. EllesmereUI can also switch this off for this addon: Blizzard Skins+ > Window Skins > Third-Party Addons.")
     end
     reloadNote = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-    reloadNote:SetSize(180, 22)
+    reloadNote:SetSize(160, 22)
     reloadNote:SetPoint("TOPLEFT", euiHint, "BOTTOMLEFT", 0, -6)
     reloadNote:SetText("Reload to apply")
     reloadNote:SetScript("OnClick", function() ReloadUI() end)
     reloadNote:Hide()
+    UI.Section(panel, looks, euiHint, nil, 26)
 
     panel:SetScript("OnShow", function()
         UI.RefreshAll()
@@ -1736,7 +1761,7 @@ local function BuildBarOptions()
     scroll:SetPoint("TOPLEFT", 0, -4)
     scroll:SetPoint("BOTTOMRIGHT", -28, 4)
     local content = CreateFrame("Frame", nil, scroll)
-    content:SetSize(600, 1020)
+    content:SetSize(600, 740)
     scroll:SetScrollChild(content)
     scroll:SetScript("OnSizeChanged", function(self, w) if w and w > 0 then content:SetWidth(w) end end)
 
@@ -1749,46 +1774,71 @@ local function BuildBarOptions()
     sub:SetJustifyH("LEFT")
     sub:SetText("A button for each item on your list with a lasting buff. The bar shows while this page is open, with every button, so you can see your changes.")
 
+    -- left column: showing and moving it, what hides, the look
+    local barHead = UI.Header(content, "Buff bar")
+    barHead:SetPoint("TOPLEFT", 16, -84)
     local shown = UI.Check(content, "Show the buff bar",
         function() return QPP:BuffBarShown() end,
-        function(on) QPP:SetBuffBarShown(on) end)
-    shown:SetPoint("TOPLEFT", sub, "BOTTOMLEFT", -4, -12)
+        function(on) QPP:SetBuffBarShown(on) end, WRAP)
+    shown:SetPoint("TOPLEFT", barHead, "BOTTOMLEFT", -4, -6)
     local raid = UI.Check(content, "Only inside raids",
         function() return QPP:BuffBarRaidOnly() end,
-        function(on) QPP:SetBuffBarRaidOnly(on) end)
+        function(on) QPP:SetBuffBarRaidOnly(on) end, WRAP)
     raid:SetPoint("TOPLEFT", shown, "BOTTOMLEFT", 0, 0)
     local unlocked = UI.Check(content, "Unlock it to move it (drag it anywhere; it locks itself when combat starts)",
         function() return not QPP:BuffBarLocked() end,
-        function(on) QPP:SetBuffBarLocked(not on) end)
-    unlocked:SetPoint("TOPLEFT", raid, "BOTTOMLEFT", 0, 0)
+        function(on) QPP:SetBuffBarLocked(not on) end, WRAP)
+    unlocked:SetPoint("TOPLEFT", raid, "BOTTOMLEFT", 0, -2)
     local reset = CreateFrame("Button", nil, content, "UIPanelButtonTemplate")
     reset:SetSize(130, 22)
-    reset:SetPoint("TOPLEFT", unlocked, "BOTTOMLEFT", 4, -4)
+    reset:SetPoint("TOPLEFT", unlocked, "BOTTOMLEFT", 4, -6)
     reset:SetText("Reset position")
     reset:SetScript("OnClick", function() QPP:ResetBuffBarPosition() end)
+    UI.Section(content, barHead, reset)
 
-    -- hiding what's already on you
     local hiding = UI.Header(content, "While a buff is up")
-    hiding:SetPoint("TOPLEFT", reset, "BOTTOMLEFT", 0, -20)
+    hiding:SetPoint("TOPLEFT", reset, "BOTTOMLEFT", 0, -40)
     local hide = UI.Check(content, "Hide its button, and show it again when the buff is about to run out",
         function() return QPP:BuffBarOption("hideBuffed") end,
-        function(on) QPP:SetBuffBarOption("hideBuffed", on) end)
-    hide:SetPoint("TOPLEFT", hiding, "BOTTOMLEFT", -4, -4)
+        function(on) QPP:SetBuffBarOption("hideBuffed", on) end, WRAP)
+    hide:SetPoint("TOPLEFT", hiding, "BOTTOMLEFT", -4, -6)
     local showAt = UI.Slider(content, "Show it again with this much left", 1, 15, 1,
         function() return QPP:BuffBarOption("showAt") end,
         function(v) QPP:SetBuffBarOption("showAt", v) end,
         function(v) return v .. " min" end)
-    showAt:SetPoint("TOPLEFT", hide, "BOTTOMLEFT", 4, -4)
+    showAt:SetPoint("TOPLEFT", hide, "BOTTOMLEFT", 4, -8)
     local hideHint = content:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-    hideHint:SetPoint("TOPLEFT", showAt, "BOTTOMLEFT", 4, -2)
-    hideHint:SetWidth(540)
+    hideHint:SetPoint("TOPLEFT", showAt, "BOTTOMLEFT", 0, -6)
+    hideHint:SetWidth(250)
     hideHint:SetJustifyH("LEFT")
     hideHint:SetText("Each button keeps its place. In combat the game doesn't let addons remove buttons, so there "
         .. "they're made invisible instead: a click on an empty spot still uses that item.")
+    UI.Section(content, hiding, hideHint)
 
-    -- layout
+    local look = UI.Header(content, "Look")
+    look:SetPoint("TOPLEFT", hideHint, "BOTTOMLEFT", 0, -40)
+    local titleBar = UI.Check(content, "Title bar (cog and close button)",
+        function() return QPP:BuffBarOption("title") end,
+        function(on) QPP:SetBuffBarOption("title", on) end, WRAP)
+    titleBar:SetPoint("TOPLEFT", look, "BOTTOMLEFT", -4, -6)
+    local background = UI.Check(content, "Background",
+        function() return QPP:BuffBarOption("background") end,
+        function(on) QPP:SetBuffBarOption("background", on) end, WRAP)
+    background:SetPoint("TOPLEFT", titleBar, "BOTTOMLEFT", 0, 0)
+    local growUp = UI.Check(content, "Rows grow upward (for a bar low on the screen)",
+        function() return QPP:BuffBarOption("growUp") end,
+        function(on) QPP:SetBuffBarOption("growUp", on) end, WRAP)
+    growUp:SetPoint("TOPLEFT", background, "BOTTOMLEFT", 0, 0)
+    local hint = content:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    hint:SetPoint("TOPLEFT", growUp, "BOTTOMLEFT", 4, -6)
+    hint:SetWidth(250)
+    hint:SetJustifyH("LEFT")
+    hint:SetText("Without the title bar: /qrc unlock moves it, /qrc buffs hides it, /qrc buffs settings opens this page.")
+    UI.Section(content, look, hint)
+
+    -- right column: layout, text
     local layout = UI.Header(content, "Layout")
-    layout:SetPoint("TOPLEFT", hideHint, "BOTTOMLEFT", -4, -20)
+    layout:SetPoint("TOPLEFT", 16 + COL2, -84)
     local fitText
     local function Fit()
         if not fitText then return end
@@ -1801,58 +1851,42 @@ local function BuildBarOptions()
     end
     local group = UI.Check(content, "Each category starts a new row (flasks, elixirs, food, ...)",
         function() return QPP:BuffBarOption("groupRows") end,
-        function(on) QPP:SetBuffBarOption("groupRows", on); Fit() end)
-    group:SetPoint("TOPLEFT", layout, "BOTTOMLEFT", -4, -4)
+        function(on) QPP:SetBuffBarOption("groupRows", on); Fit() end, WRAP)
+    group:SetPoint("TOPLEFT", layout, "BOTTOMLEFT", -4, -6)
     local perRow = UI.Slider(content, "Buttons per row", 1, 20, 1,
         function() return QPP:BuffBarOption("perRow") end, Set("perRow"))
-    perRow:SetPoint("TOPLEFT", group, "BOTTOMLEFT", 4, -6)
+    perRow:SetPoint("TOPLEFT", group, "BOTTOMLEFT", 4, -8)
     local rows = UI.Slider(content, "Rows", 0, 10, 1,
         function() return QPP:BuffBarOption("rows") end, Set("rows"),
         function(v) return v == 0 and "As many as needed" or tostring(v) end)
-    rows:SetPoint("TOPLEFT", perRow, "BOTTOMLEFT", 0, -8)
+    rows:SetPoint("TOPLEFT", perRow, "BOTTOMLEFT", 0, -6)
     local spacing = UI.Slider(content, "Space between buttons", 0, 20, 1,
         function() return QPP:BuffBarOption("spacing") end, Set("spacing"))
-    spacing:SetPoint("TOPLEFT", rows, "BOTTOMLEFT", 0, -8)
+    spacing:SetPoint("TOPLEFT", rows, "BOTTOMLEFT", 0, -6)
     local scale = UI.Slider(content, "Size", 50, 200, 5,
         function() return math.floor(QPP:BuffBarOption("scale") * 100 + 0.5) end,
         function(v) QPP:SetBuffBarOption("scale", v / 100) end,
         function(v) return v .. "%" end)
-    scale:SetPoint("TOPLEFT", spacing, "BOTTOMLEFT", 0, -8)
+    scale:SetPoint("TOPLEFT", spacing, "BOTTOMLEFT", 0, -6)
     local alpha = UI.Slider(content, "Opacity", 10, 100, 5,
         function() return math.floor(QPP:BuffBarOption("alpha") * 100 + 0.5) end,
         function(v) QPP:SetBuffBarOption("alpha", v / 100) end,
         function(v) return v .. "%" end)
-    alpha:SetPoint("TOPLEFT", scale, "BOTTOMLEFT", 0, -8)
+    alpha:SetPoint("TOPLEFT", scale, "BOTTOMLEFT", 0, -6)
     fitText = content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    fitText:SetPoint("TOPLEFT", alpha, "BOTTOMLEFT", 4, -6)
-    fitText:SetWidth(540)
+    fitText:SetPoint("TOPLEFT", alpha, "BOTTOMLEFT", 0, -6)
+    fitText:SetWidth(250)
     fitText:SetJustifyH("LEFT")
+    UI.Section(content, layout, fitText)
 
-    -- look
-    local look = UI.Header(content, "Look")
-    look:SetPoint("TOPLEFT", fitText, "BOTTOMLEFT", -4, -20)
-    local titleBar = UI.Check(content, "Title bar (cog and close button)",
-        function() return QPP:BuffBarOption("title") end,
-        function(on) QPP:SetBuffBarOption("title", on) end)
-    titleBar:SetPoint("TOPLEFT", look, "BOTTOMLEFT", -4, -4)
-    local background = UI.Check(content, "Background",
-        function() return QPP:BuffBarOption("background") end,
-        function(on) QPP:SetBuffBarOption("background", on) end)
-    background:SetPoint("TOPLEFT", titleBar, "BOTTOMLEFT", 0, 0)
-    local growUp = UI.Check(content, "Rows grow upward (for a bar low on the screen)",
-        function() return QPP:BuffBarOption("growUp") end,
-        function(on) QPP:SetBuffBarOption("growUp", on) end)
-    growUp:SetPoint("TOPLEFT", background, "BOTTOMLEFT", 0, 0)
-
-    -- text
     local textHead = UI.Header(content, "Text")
-    textHead:SetPoint("TOPLEFT", growUp, "BOTTOMLEFT", 4, -20)
+    textHead:SetPoint("TOPLEFT", fitText, "BOTTOMLEFT", 0, -40)
     local fontLabel = content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    fontLabel:SetPoint("TOPLEFT", textHead, "BOTTOMLEFT", 4, -10)
+    fontLabel:SetPoint("TOPLEFT", textHead, "BOTTOMLEFT", 0, -10)
     fontLabel:SetText("Font")
     local fontDrop = CreateFrame("DropdownButton", nil, content, "WowStyle1DropdownTemplate")
-    fontDrop:SetWidth(220)
-    fontDrop:SetPoint("TOPLEFT", fontLabel, "BOTTOMLEFT", -2, -4)
+    fontDrop:SetWidth(250)
+    fontDrop:SetPoint("TOPLEFT", fontLabel, "BOTTOMLEFT", 0, -4)
     fontDrop:SetupMenu(function(_, root)
         if root.SetScrollMode then root:SetScrollMode(360) end
         for _, f in ipairs(QPP:BuffBarFonts()) do
@@ -1864,11 +1898,11 @@ local function BuildBarOptions()
         end
     end)
     local outlineLabel = content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    outlineLabel:SetPoint("LEFT", fontLabel, "LEFT", 250, 0)
+    outlineLabel:SetPoint("TOPLEFT", fontDrop, "BOTTOMLEFT", 0, -10)
     outlineLabel:SetText("Outline")
     local outlineDrop = CreateFrame("DropdownButton", nil, content, "WowStyle1DropdownTemplate")
     outlineDrop:SetWidth(150)
-    outlineDrop:SetPoint("TOPLEFT", outlineLabel, "BOTTOMLEFT", -2, -4)
+    outlineDrop:SetPoint("TOPLEFT", outlineLabel, "BOTTOMLEFT", 0, -4)
     local OUTLINES = { { "", "None" }, { "OUTLINE", "Outline" }, { "THICKOUTLINE", "Thick outline" } }
     outlineDrop:SetupMenu(function(_, root)
         for _, o in ipairs(OUTLINES) do
@@ -1879,17 +1913,12 @@ local function BuildBarOptions()
     local timerSize = UI.Slider(content, "Timer size", 8, 24, 1,
         function() return QPP:BuffBarOption("timerSize") end,
         function(v) QPP:SetBuffBarOption("timerSize", v) end)
-    timerSize:SetPoint("TOPLEFT", fontDrop, "BOTTOMLEFT", -2, -12)
+    timerSize:SetPoint("TOPLEFT", outlineDrop, "BOTTOMLEFT", 0, -12)
     local countSize = UI.Slider(content, "Count size (how many you carry)", 8, 20, 1,
         function() return QPP:BuffBarOption("countSize") end,
         function(v) QPP:SetBuffBarOption("countSize", v) end)
-    countSize:SetPoint("TOPLEFT", timerSize, "BOTTOMLEFT", 0, -8)
-
-    local hint = content:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-    hint:SetPoint("TOPLEFT", countSize, "BOTTOMLEFT", 4, -16)
-    hint:SetWidth(540)
-    hint:SetJustifyH("LEFT")
-    hint:SetText("Without the title bar: /qrc unlock moves it, /qrc buffs hides it, /qrc buffs settings opens this page.")
+    countSize:SetPoint("TOPLEFT", timerSize, "BOTTOMLEFT", 0, -6)
+    UI.Section(content, textHead, countSize)
 
     function QPP:RefreshBuffBarSettings()
         if panel:IsVisible() then

@@ -55,11 +55,16 @@ local function Header(parent, text)
     return fs
 end
 
-local function Check(parent, label, get, set)
+-- width: wrap the label at this width (for the two-column pages)
+local function Check(parent, label, get, set, width)
     local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
     cb:SetSize(24, 24)
     local text = parent:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     text:SetPoint("LEFT", cb, "RIGHT", 2, 0)
+    if width then
+        text:SetWidth(width)
+        text:SetJustifyH("LEFT")
+    end
     text:SetText(label)
     cb:SetScript("OnClick", function(self)
         set(self:GetChecked() and true or false)
@@ -69,42 +74,59 @@ local function Check(parent, label, get, set)
     return cb
 end
 
--- A slider with its label above and the value beside it; the mouse wheel steps it too.
--- format(value) gives the text shown (default: the number).
+-- A slider with its label above; the mouse wheel steps it too. format(value) gives the text
+-- shown (default: the number). Classic look: the old slider bar, the value in gold on the
+-- right of the label, the ends under the bar. EllesmereUI's look: a thin bar in its accent colour.
 local function Slider(parent, label, minV, maxV, step, get, set, format)
     local holder = CreateFrame("Frame", nil, parent)
-    holder:SetSize(300, 38)
     local text = holder:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    text:SetPoint("TOPLEFT", 4, 0)
+    local s, fill, value
+    if QPP.ClassicActive and QPP:ClassicActive() and QPP.Classic then
+        holder:SetSize(250, 48)
+        text:SetPoint("TOPLEFT", 0, 0)
+        value = holder:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+        value:SetPoint("TOPRIGHT", 0, 0)
+        s = QPP.Classic.NewSlider(holder, 250)
+        s:SetPoint("TOPLEFT", 0, -18)
+        local low = holder:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+        low:SetPoint("TOPLEFT", s, "BOTTOMLEFT", 2, -1)
+        low:SetText(format and format(minV) or tostring(minV))
+        local high = holder:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+        high:SetPoint("TOPRIGHT", s, "BOTTOMRIGHT", -2, -1)
+        high:SetText(format and format(maxV) or tostring(maxV))
+    else
+        holder:SetSize(300, 38)
+        text:SetPoint("TOPLEFT", 4, 0)
+        s = CreateFrame("Slider", nil, holder)
+        s:SetOrientation("HORIZONTAL")
+        s:SetSize(200, 16)
+        s:SetPoint("TOPLEFT", text, "BOTTOMLEFT", 0, -6)
+        local track = s:CreateTexture(nil, "BACKGROUND")
+        track:SetPoint("LEFT")
+        track:SetPoint("RIGHT")
+        track:SetHeight(4)
+        track:SetColorTexture(0.25, 0.25, 0.25, 0.9)
+        fill = s:CreateTexture(nil, "BORDER")
+        fill:SetPoint("LEFT")
+        fill:SetHeight(4)
+        local function Paint() local r, g, b = QPP:Accent(); fill:SetColorTexture(r, g, b, 0.9) end
+        Paint()
+        if QPP.WhenSkinned then QPP:WhenSkinned(Paint) end
+        s:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
+        local thumb = s:GetThumbTexture()
+        if thumb then thumb:SetSize(32, 32) end
+        value = holder:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        value:SetPoint("LEFT", s, "RIGHT", 10, 0)
+    end
     text:SetText(label)
-    local s = CreateFrame("Slider", nil, holder)
-    s:SetOrientation("HORIZONTAL")
-    s:SetSize(200, 16)
-    s:SetPoint("TOPLEFT", text, "BOTTOMLEFT", 0, -6)
     s:SetMinMaxValues(minV, maxV)
     s:SetValueStep(step)
     if s.SetObeyStepOnDrag then s:SetObeyStepOnDrag(true) end
     s:EnableMouse(true)
     s:EnableMouseWheel(true)
-    local track = s:CreateTexture(nil, "BACKGROUND")
-    track:SetPoint("LEFT")
-    track:SetPoint("RIGHT")
-    track:SetHeight(4)
-    track:SetColorTexture(0.25, 0.25, 0.25, 0.9)
-    local fill = s:CreateTexture(nil, "BORDER")
-    fill:SetPoint("LEFT")
-    fill:SetHeight(4)
-    local function Paint() local r, g, b = QPP:Accent(); fill:SetColorTexture(r, g, b, 0.9) end
-    Paint()
-    if QPP.WhenSkinned then QPP:WhenSkinned(Paint) end
-    s:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
-    local thumb = s:GetThumbTexture()
-    if thumb then thumb:SetSize(32, 32) end
-    local value = holder:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    value:SetPoint("LEFT", s, "RIGHT", 10, 0)
     local function Show(v)
         value:SetText(format and format(v) or tostring(v))
-        fill:SetWidth(math.max(1, (v - minV) / (maxV - minV) * s:GetWidth()))
+        if fill then fill:SetWidth(math.max(1, (v - minV) / (maxV - minV) * s:GetWidth())) end
     end
     s:SetScript("OnValueChanged", function(self, v)
         v = math.floor((v - minV) / step + 0.5) * step + minV
@@ -128,15 +150,25 @@ local function Slider(parent, label, minV, maxV, step, get, set, format)
     return holder
 end
 
+-- classic look: a metal box round a section, from its heading down to `last` (ClassicLook.lua).
+-- Nothing in EllesmereUI's look.
+local function Section(parent, heading, last, width, lastDx)
+    if QPP.ClassicActive and QPP:ClassicActive() and QPP.Classic then
+        return QPP.Classic.Section(parent, heading, last, width, lastDx)
+    end
+end
+
 QPP.UI = {
     Header = Header,
     Check = Check,
     Slider = Slider,
+    Section = Section,
     RefreshAll = function() for _, refresh in ipairs(refreshers) do refresh() end end,
 }
 
 ---------------------------------------------------------------------------
--- EllesmereUI look (optional, on the settings page; on by default)
+-- EllesmereUI look (optional, on the settings page; off by default: the classic look in
+-- ClassicLook.lua is the default)
 -- EllesmereUI's "Blizzard Skins+" module paints other addons' windows and widgets through its
 -- skinning API; without that module, its accent colour and UI font are still used.
 -- Switching it takes a reload.
@@ -152,7 +184,7 @@ function QPP:EUISkinModule()
     return self:EUIInstalled() and EllesmereUI._DispatchSkinRegistration ~= nil
 end
 
-function QPP:WantsEUILook() return self.db == nil or self.db.euiLook ~= false end
+function QPP:WantsEUILook() return self.db ~= nil and self.db.euiLook == true end
 function QPP:LookActive() return self:EUIInstalled() and self:WantsEUILook() end
 
 function QPP:WhenSkinned(fn)
@@ -213,6 +245,10 @@ end
 
 function QPP:SkinTree(frame)
     if not frame then return end
+    if self.ClassicActive and self:ClassicActive() then   -- the default look (ClassicLook.lua)
+        if self.Classic then self.Classic.Tree(frame) end
+        return
+    end
     self:WhenSkinned(function(S) Walk(S, frame, 0) end)
 end
 
