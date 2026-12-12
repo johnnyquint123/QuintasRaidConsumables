@@ -22,8 +22,15 @@
 -- before the item's description, which is only read for items without a number here (it can
 -- name other times than the buff's). Using the item out of combat measures the real one,
 -- which beats both.
+-- 12 Dec 2026: stat elixirs that lasted 30 minutes last 1 hour now, and both Firewaters 30
+-- minutes instead of 20 (Wowhead's news on the consumables update). Gift of Arthas and Elixir
+-- of Minor Force stay at 30 until measured: the news doesn't say if they count as stat elixirs.
 
 local _, QPP = ...
+
+-- durations changed since some were measured in game: those measurements are dropped once
+QPP.durationsChanged = { version = 1, 13452, 250351, 250350, 250328, 9264, 6373, 250343, 21546, 250333,
+    250337, 250347, 250338, 250348, 250341, 250336, 250329, 12820, 246948 }
 
 QPP.consumablePresets = {
     { category = "Flasks", section = "flasks", items = {
@@ -33,33 +40,33 @@ QPP.consumablePresets = {
         { 13513, "Flask of Chromatic Resistance", 1, 120 },
     } },
     { category = "Elixirs", section = "elixirs", items = {
-        { 13452,  "Elixir of the Mongoose", 4, 30 },
-        { 250351, "Elixir of the Grizzly", 4, 30 },
-        { 250350, "Elixir of Ferocity", 4, 30 },
-        { 250328, "Elixir of Cunning", 4, 30 },
+        { 13452,  "Elixir of the Mongoose", 4, 60 },
+        { 250351, "Elixir of the Grizzly", 4, 60 },
+        { 250350, "Elixir of Ferocity", 4, 60 },
+        { 250328, "Elixir of Cunning", 4, 60 },
         { 13453,  "Elixir of Brute Force", 4, 60 },
         { 9206,   "Elixir of Greater Strength", 4, 60 },
-        { 246948, "Distilled Firewater", 6, 20 },
+        { 246948, "Distilled Firewater", 6, 30 },
         { 13454,  "Greater Arcane Elixir", 4, 60 },
-        { 9264,   "Elixir of Shadow Power", 4, 30 },
-        { 6373,   "Elixir of Fire Power", 4, 30 },
-        { 250343, "Elixir of Nature Power", 4, 30 },
-        { 21546,  "Elixir of Holy Power", 4, 30 },
-        { 250333, "Greater Cleric's Elixir", 4, 30 },
-        { 250337, "Elixir of the Owl", 4, 30 },
+        { 9264,   "Elixir of Shadow Power", 4, 60 },
+        { 6373,   "Elixir of Fire Power", 4, 60 },
+        { 250343, "Elixir of Nature Power", 4, 60 },
+        { 21546,  "Elixir of Holy Power", 4, 60 },
+        { 250333, "Greater Cleric's Elixir", 4, 60 },
+        { 250337, "Elixir of the Owl", 4, 60 },
         { 13447,  "Elixir of the Sages", 4, 60 },
         { 9179,   "Elixir of Greater Intellect", 4, 60 },
-        { 250347, "Elixir of Greater Spirit", 4, 30 },
-        { 250338, "Elixir of Sages", 4, 30 },
-        { 250348, "Elixir of the Whale", 4, 30 },
-        { 250341, "Greater Mageblood Elixir", 4, 30 },
-        { 250336, "Elixir of Wicked Regeneration", 4, 30 },
-        { 250329, "Elixir of the Phalanx", 4, 30 },
+        { 250347, "Elixir of Greater Spirit", 4, 60 },
+        { 250338, "Elixir of Sages", 4, 60 },
+        { 250348, "Elixir of the Whale", 4, 60 },
+        { 250341, "Greater Mageblood Elixir", 4, 60 },
+        { 250336, "Elixir of Wicked Regeneration", 4, 60 },
+        { 250329, "Elixir of the Phalanx", 4, 60 },
         { 13445,  "Elixir of Greater Defense", 4, 60 },
         { 3826,   "Troll's Blood Elixir", 4, 60 },
         { 9088,   "Gift of Arthas", 4, 30 },
         { 247755, "Elixir of Minor Force", 4, 30 },
-        { 12820,  "Winterfall Firewater", 6, 20 },
+        { 12820,  "Winterfall Firewater", 6, 30 },
     } },
     { category = "Potions", section = "potions", items = {
         { 13444,  "Major Mana Potion", 10 },
@@ -355,7 +362,7 @@ end
 
 ---------------------------------------------------------------------------
 -- How each craftable item on the ready-made list is made, from Wowhead's WoW Forever data
--- (12 Dec 2026): [item] = { how many one craft makes, { reagent, count }, ..., spell = the recipe }.
+-- (12 Dec 2026, with the cheaper alchemy recipes from the consumables update that day): [item] = { how many one craft makes, { reagent, count }, ..., spell = the recipe }.
 -- "Buy mats" at the auction house buys these for what's missing. Vials come from vendors,
 -- so they're never bought.
 ---------------------------------------------------------------------------
@@ -377,29 +384,29 @@ QPP.recipes = {
     [9179] = { 1, { 8839, 1 }, { 3358, 1 }, { 8925, 1 }, spell = 11465 },   -- Elixir of Greater Intellect
     [9206] = { 1, { 8838, 1 }, { 8846, 1 }, { 8925, 1 }, spell = 11472 },   -- Elixir of Greater Strength
     [9224] = { 1, { 8846, 1 }, { 8845, 1 }, { 8925, 1 }, spell = 11477 },   -- Potion of Demon Slaying
-    [9264] = { 1, { 8845, 3 }, { 8925, 1 }, spell = 11476 },   -- Elixir of Shadow Power
+    [9264] = { 1, { 8845, 2 }, { 8925, 1 }, spell = 11476 },   -- Elixir of Shadow Power
     [10646] = { 1, { 4338, 1 }, { 10505, 3 }, { 10560, 1 }, spell = 12760 },   -- Goblin Sapper Charge
     [12217] = { 1, { 12037, 1 }, { 4402, 1 }, { 2692, 1 }, spell = 15906 },   -- Dragonbreath Chili
     [12404] = { 1, { 12365, 1 }, spell = 16641 },   -- Dense Sharpening Stone
     [12643] = { 1, { 12365, 1 }, spell = 16640 },   -- Dense Weightstone
-    [13442] = { 1, { 8846, 3 }, { 8925, 1 }, spell = 17552 },   -- Mighty Rage Potion
-    [13444] = { 1, { 13463, 3 }, { 13467, 2 }, { 8925, 1 }, spell = 17580 },   -- Major Mana Potion
+    [13442] = { 1, { 8846, 2 }, { 8925, 1 }, spell = 17552 },   -- Mighty Rage Potion
+    [13444] = { 1, { 13463, 2 }, { 13467, 1 }, { 8925, 1 }, spell = 17580 },   -- Major Mana Potion
     [13445] = { 1, { 13423, 2 }, { 8838, 1 }, { 8925, 1 }, spell = 17554 },   -- Elixir of Greater Defense
     [13446] = { 1, { 8925, 1 }, { 3713, 3 }, { 13464, 1 }, spell = 1244436 },   -- Major Healing Potion
     [13447] = { 1, { 13463, 1 }, { 13466, 2 }, { 8925, 1 }, spell = 17555 },   -- Elixir of the Sages
     [13452] = { 1, { 13465, 2 }, { 13466, 2 }, { 8925, 1 }, spell = 17571 },   -- Elixir of the Mongoose
     [13453] = { 1, { 8846, 2 }, { 13466, 2 }, { 8925, 1 }, spell = 17557 },   -- Elixir of Brute Force
-    [13454] = { 1, { 13463, 3 }, { 13465, 1 }, { 8925, 1 }, spell = 17573 },   -- Greater Arcane Elixir
+    [13454] = { 1, { 13463, 2 }, { 13465, 1 }, { 8925, 1 }, spell = 17573 },   -- Greater Arcane Elixir
     [13455] = { 1, { 13423, 3 }, { 10620, 1 }, { 8925, 1 }, spell = 17570 },   -- Greater Stoneshield Potion
     [13456] = { 1, { 7070, 1 }, { 13463, 1 }, { 8925, 1 }, spell = 17575 },   -- Greater Frost Protection Potion
     [13457] = { 1, { 7068, 1 }, { 13463, 1 }, { 8925, 1 }, spell = 17574 },   -- Greater Fire Protection Potion
     [13458] = { 1, { 7067, 1 }, { 13463, 1 }, { 8925, 1 }, spell = 17576 },   -- Greater Nature Protection Potion
     [13459] = { 1, { 3824, 1 }, { 13463, 1 }, { 8925, 1 }, spell = 17578 },   -- Greater Shadow Protection Potion
     [13461] = { 1, { 11176, 1 }, { 13463, 1 }, { 8925, 1 }, spell = 17577 },   -- Greater Arcane Protection Potion
-    [13510] = { 1, { 8846, 30 }, { 13423, 10 }, { 13468, 1 }, { 8925, 1 }, spell = 17635 },   -- Flask of the Titans
-    [13511] = { 1, { 13463, 30 }, { 13467, 10 }, { 13468, 1 }, { 8925, 1 }, spell = 17636 },   -- Flask of Distilled Wisdom
-    [13512] = { 1, { 13463, 30 }, { 13465, 10 }, { 13468, 1 }, { 8925, 1 }, spell = 17637 },   -- Flask of Supreme Power
-    [13513] = { 1, { 13467, 30 }, { 13465, 10 }, { 13468, 1 }, { 8925, 1 }, spell = 17638 },   -- Flask of Chromatic Resistance
+    [13510] = { 1, { 8846, 20 }, { 13423, 6 }, { 13468, 1 }, { 8925, 1 }, spell = 17635 },   -- Flask of the Titans
+    [13511] = { 1, { 13463, 20 }, { 13467, 6 }, { 13468, 1 }, { 8925, 1 }, spell = 17636 },   -- Flask of Distilled Wisdom
+    [13512] = { 1, { 13463, 20 }, { 13465, 6 }, { 13468, 1 }, { 8925, 1 }, spell = 17637 },   -- Flask of Supreme Power
+    [13513] = { 1, { 13467, 20 }, { 13465, 6 }, { 13468, 1 }, { 8925, 1 }, spell = 17638 },   -- Flask of Chromatic Resistance
     [13928] = { 1, { 13755, 1 }, { 3713, 1 }, spell = 18240 },   -- Grilled Squid
     [13932] = { 1, { 13760, 1 }, spell = 18244 },   -- Poached Sunscale Salmon
     [13933] = { 1, { 13888, 1 }, { 159, 1 }, spell = 18245 },   -- Lobster Stew
@@ -417,7 +424,7 @@ QPP.recipes = {
     [20750] = { 1, { 16204, 3 }, { 4625, 2 }, { 8925, 1 }, spell = 25128 },   -- Wizard Oil
     [21546] = { 1, { 6371, 3 }, { 4625, 3 }, { 8925, 1 }, spell = 26277 },   -- Elixir of Holy Power
     [241650] = { 1, { 8925, 1 }, { 13466, 1 }, { 730, 1 }, spell = 1231583 },   -- Major Discolored Healing Potion
-    [246948] = { 1, { 3819, 4 }, { 8846, 2 }, { 3372, 1 }, spell = 1244421 },   -- Distilled Firewater
+    [246948] = { 1, { 3819, 4 }, { 8846, 1 }, { 3372, 1 }, spell = 1244421 },   -- Distilled Firewater
     [247755] = { 1, { 765, 1 }, { 3371, 1 }, spell = 1245250 },   -- Elixir of Minor Force
     [249870] = { 1, { 8766, 1 }, { 13465, 2 }, spell = 1249962 },   -- Sage's Tea
     [249876] = { 1, { 8766, 1 }, { 3713, 4 }, { 8146, 1 }, spell = 1249968 },   -- Wicked Smoothie
@@ -429,21 +436,21 @@ QPP.recipes = {
     [250072] = { 1, { 12202, 3 }, { 3713, 2 }, spell = 1250149 },   -- Swiftstrike Steak
     [250075] = { 1, { 12184, 3 }, { 3713, 4 }, spell = 1250152 },   -- Prehistoric Pulled Raptor
     [250081] = { 1, { 7974, 3 }, { 3713, 4 }, spell = 1250158 },   -- Clam Linguine
-    [250328] = { 1, { 13463, 3 }, { 8846, 2 }, { 8925, 1 }, spell = 1250777 },   -- Elixir of Cunning
-    [250329] = { 1, { 13464, 2 }, { 8838, 4 }, { 8925, 1 }, spell = 1250778 },   -- Elixir of the Phalanx
-    [250333] = { 1, { 8836, 3 }, { 8831, 1 }, { 8925, 1 }, spell = 1250782 },   -- Greater Cleric's Elixir
-    [250336] = { 1, { 13464, 3 }, { 13463, 2 }, { 8925, 1 }, spell = 1250785 },   -- Elixir of Wicked Regeneration
-    [250337] = { 1, { 13463, 4 }, { 13465, 2 }, { 18256, 1 }, spell = 1250786 },   -- Elixir of the Owl
-    [250338] = { 1, { 13463, 4 }, { 13464, 2 }, { 18256, 1 }, spell = 1250787 },   -- Elixir of Sages
-    [250341] = { 1, { 8839, 3 }, { 8836, 2 }, { 8925, 1 }, spell = 1250790 },   -- Greater Mageblood Elixir
-    [250343] = { 1, { 13464, 4 }, { 8838, 2 }, { 8925, 1 }, spell = 1250792 },   -- Elixir of Nature Power
-    [250347] = { 1, { 8836, 3 }, { 8831, 2 }, { 8925, 1 }, spell = 1250796 },   -- Elixir of Greater Spirit
-    [250348] = { 1, { 13463, 3 }, { 8846, 1 }, { 8925, 1 }, spell = 1250797 },   -- Elixir of the Whale
-    [250350] = { 1, { 8846, 3 }, { 8845, 1 }, { 8925, 1 }, spell = 1250799 },   -- Elixir of Ferocity
-    [250351] = { 1, { 8846, 3 }, { 8839, 1 }, { 8925, 1 }, spell = 1250800 },   -- Elixir of the Grizzly
-    [250937] = { 1, { 13463, 2 }, { 13465, 1 }, { 18256, 1 }, spell = 1251734 },   -- Major Spellblasting Potion
-    [250943] = { 1, { 13466, 3 }, { 8839, 2 }, { 18256, 1 }, spell = 1251740 },   -- Major Frenzy Potion
-    [250949] = { 1, { 13463, 3 }, { 8838, 1 }, { 18256, 1 }, spell = 1251747 },   -- Major Mender's Potion
+    [250328] = { 1, { 13463, 3 }, { 8846, 1 }, { 8925, 1 }, spell = 1250777 },   -- Elixir of Cunning
+    [250329] = { 1, { 13464, 2 }, { 8838, 2 }, { 8925, 1 }, spell = 1250778 },   -- Elixir of the Phalanx
+    [250333] = { 1, { 8836, 2 }, { 8831, 1 }, { 8925, 1 }, spell = 1250782 },   -- Greater Cleric's Elixir
+    [250336] = { 1, { 13464, 3 }, { 13463, 1 }, { 8925, 1 }, spell = 1250785 },   -- Elixir of Wicked Regeneration
+    [250337] = { 1, { 13463, 3 }, { 13465, 2 }, { 8925, 1 }, spell = 1250786 },   -- Elixir of the Owl
+    [250338] = { 1, { 13463, 3 }, { 13464, 2 }, { 8925, 1 }, spell = 1250787 },   -- Elixir of Sages
+    [250341] = { 1, { 8839, 2 }, { 8836, 1 }, { 8925, 1 }, spell = 1250790 },   -- Greater Mageblood Elixir
+    [250343] = { 1, { 13464, 3 }, { 8838, 1 }, { 8925, 1 }, spell = 1250792 },   -- Elixir of Nature Power
+    [250347] = { 1, { 8836, 2 }, { 8831, 2 }, { 8925, 1 }, spell = 1250796 },   -- Elixir of Greater Spirit
+    [250348] = { 1, { 13463, 2 }, { 8846, 1 }, { 8925, 1 }, spell = 1250797 },   -- Elixir of the Whale
+    [250350] = { 1, { 8846, 2 }, { 8845, 1 }, { 8925, 1 }, spell = 1250799 },   -- Elixir of Ferocity
+    [250351] = { 1, { 8846, 2 }, { 8839, 1 }, { 8925, 1 }, spell = 1250800 },   -- Elixir of the Grizzly
+    [250937] = { 1, { 13463, 2 }, { 13465, 1 }, { 8925, 1 }, spell = 1251734 },   -- Major Spellblasting Potion
+    [250943] = { 1, { 13466, 2 }, { 8839, 2 }, { 8925, 1 }, spell = 1251740 },   -- Major Frenzy Potion
+    [250949] = { 1, { 13463, 2 }, { 8838, 1 }, { 8925, 1 }, spell = 1251747 },   -- Major Mender's Potion
     [250950] = { 1, { 8846, 3 }, { 13466, 2 }, { 8925, 1 }, spell = 1251748 },   -- Potion of Venomous Blood
     [250951] = { 1, { 8845, 2 }, { 3369, 2 }, { 8925, 1 }, spell = 1251749 },   -- Caustic Smog Potion
     [250953] = { 1, { 13465, 2 }, { 4625, 2 }, { 8925, 1 }, spell = 1251751 },   -- Dragonfire Potion

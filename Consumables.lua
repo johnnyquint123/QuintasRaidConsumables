@@ -985,6 +985,14 @@ function QPP:ConsumableDuration(id)
     if self.db.consDetectedVersion ~= 2 then
         self.db.consDetected, self.db.consDetectedVersion = nil, 2
     end
+    -- buffs that last longer since they were measured (the 12 Dec 2026 update): measure again
+    local changed = QPP.durationsChanged
+    if changed and self.db.consDurationsFixed ~= changed.version then
+        if self.db.consDurations then
+            for _, cid in ipairs(changed) do self.db.consDurations[cid] = nil end
+        end
+        self.db.consDurationsFixed = changed.version
+    end
     local learned = self.db.consDurations and self.db.consDurations[id]
     if learned and learned >= MIN_LASTING then return learned, true, "measured" end
     if learned then return nil, false, nil end   -- measured, and too short to count by raid time

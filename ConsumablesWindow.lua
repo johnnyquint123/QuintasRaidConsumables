@@ -6,18 +6,18 @@
 
 local _, QPP = ...
 
-local W, H = 842, 500                          -- starting size
-local MIN_W, MIN_H, MAX_W, MAX_H = 802, 320, 1400, 1100
+local W, H = 858, 500                          -- starting size
+local MIN_W, MIN_H, MAX_W, MAX_H = 818, 320, 1400, 1100
 local ROW_H, HEADER_H = 22, 20
-local MAT_H = 18   -- the mats line under a craftable item
+local MAT_H = 20   -- the mats line under a craftable item
 
 -- Columns. The arrows, icon and name sit on the left; the number columns are
 -- measured from the right edge, so when the window gets wider the name column grows.
 local COL = {
     skip = 0, move = 22, icon = 50, name = 74,
-    remove = -2, buyNow = -24, buyNowW = 62, cost = -92, costW = 88, price = -184, priceW = 88,
-    need = -276, mail = -322, bank = -368, bags = -414, want = -460, numW = 44,
-    lasts = -506, nameRight = -554,
+    remove = -2, buyNow = -24, buyNowW = 78, cost = -108, costW = 88, price = -200, priceW = 88,
+    need = -292, mail = -338, bank = -384, bags = -430, want = -476, numW = 44,
+    lasts = -522, nameRight = -570,
 }
 
 -- Sorting choices; numbers sort biggest first on the first click
@@ -635,7 +635,7 @@ local function MatRow(i)
 
     -- Buy mats: the reagents to craft what's missing (vials aside: vendors sell them)
     row.buyMats = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-    row.buyMats:SetSize(COL.buyNowW, 16)
+    row.buyMats:SetSize(COL.buyNowW, 18)
     row.buyMats:SetPoint("RIGHT", row, "RIGHT", COL.buyNow, 0)
     row.buyMats:SetText("Buy mats")
     row.buyMats:SetScript("OnClick", function()
