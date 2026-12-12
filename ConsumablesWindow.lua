@@ -1067,6 +1067,22 @@ local function Build()
     if not frame.TitleText then title:SetPoint("TOP", 0, -5) end
     title:SetText("Quinta's Raid Consumables")
 
+    -- gear left of the close button: the addon's settings
+    local cog = CreateFrame("Button", nil, frame)
+    cog:SetSize(16, 16)
+    if frame.CloseButton then cog:SetPoint("RIGHT", frame.CloseButton, "LEFT", -2, 0)
+    else cog:SetPoint("TOPRIGHT", -30, -3) end
+    cog:SetFrameLevel(frame:GetFrameLevel() + 10)
+    cog:SetNormalTexture("Interface\\Buttons\\UI-OptionsButton")
+    cog:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+    cog:SetScript("OnClick", function() QPP:OpenConsumableSettings() end)
+    cog:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:SetText("Settings")
+        GameTooltip:Show()
+    end)
+    cog:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
     -- line 1: add box, ready-made list
     local addLabel = frame:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     addLabel:SetPoint("TOPLEFT", 16, -34)
