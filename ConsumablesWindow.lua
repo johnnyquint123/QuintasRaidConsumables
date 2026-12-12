@@ -1510,7 +1510,8 @@ function QPP:UpdateBuyBar()
 end
 
 -- reason: "bank" / "ah" when the bank or auction house opened it (only with its setting on),
--- "button" for the Consumables button on the auction house, nil for you (/qrc, settings)
+-- "button" / "bankbutton" for the Consumables button on the auction house / bank,
+-- nil for you (/qrc, settings)
 function QPP:ShowConsumablesWindow(reason)
     -- the bank and auction house open it only when you've asked for that
     if reason == "bank" and not self:ConsOption("openAtBank") then return end
@@ -1524,12 +1525,17 @@ function QPP:ShowConsumablesWindow(reason)
             stack = debugstack and debugstack(2, 6, 0) or nil })
         while #log > 8 do table.remove(log) end
         QPP.db.consOpenLog = log
-        if reason == "button" then reason = "ah" end   -- closes with the auction house
+        if reason == "button" then reason = "ah" end           -- closes with the auction house
+        if reason == "bankbutton" then reason = "bank" end     -- closes with the bank
         autoOpenedBy = reason
         opening = true
         frame:Show()
         opening = false
         if reason == "ah" then C_Timer.After(0, function() QPP:DockConsumables() end) end
+        if reason == "bank" then
+            local host = QPP:BankWindow()
+            if host then C_Timer.After(0, function() QPP:DockConsumables(host) end) end
+        end
     end
     self:UpdateConsumablesWindow()
 end
@@ -1542,10 +1548,20 @@ end
 ---------------------------------------------------------------------------
 local ahButton
 
-function QPP:DockConsumables()
-    if not (frame and frame:IsShown() and AuctionHouseFrame and AuctionHouseFrame:IsShown()) then return end
+-- host: the window to dock to (the auction house when not given, or the bank). It goes on
+-- the host's right, or on its left when there's no room on the right.
+function QPP:DockConsumables(host)
+    host = host or AuctionHouseFrame
+    if not (frame and frame:IsShown() and host and host:IsVisible()) then return end
     frame:ClearAllPoints()
-    frame:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPRIGHT", 2, 0)
+    local hostRight = (host:GetRight() or 0) * host:GetEffectiveScale()
+    local need = (frame:GetWidth() + 2) * frame:GetEffectiveScale()
+    local screen = UIParent:GetRight() * UIParent:GetEffectiveScale()
+    if hostRight + need > screen then
+        frame:SetPoint("TOPRIGHT", host, "TOPLEFT", -2, 0)
+    else
+        frame:SetPoint("TOPLEFT", host, "TOPRIGHT", 2, 0)
+    end
     frame.docked = true
 end
 
@@ -1599,6 +1615,72 @@ ahEvents:SetScript("OnEvent", function(_, event)
             MakeAHButton()
             if frame and frame:IsShown() and autoOpenedBy == "ah" then QPP:DockConsumables() end
         end)
+    else
+        QPP:UndockConsumables()
+    end
+end)
+
+---------------------------------------------------------------------------
+-- On the bank: the same Consumables button. Bag addons can hide Blizzard's bank and show
+-- their own window (EllesmereUI Bags shows EUI_BankFrame), so the button goes on whichever
+-- bank window is on screen.
+---------------------------------------------------------------------------
+local bankButtons = {}
+
+function QPP:BankWindow()
+    for _, name in ipairs({ "EUI_BankFrame", "BankFrame" }) do
+        local f = _G[name]
+        if f and f.IsVisible and f:IsVisible() then return f end
+    end
+end
+
+local function MakeBankButton(host)
+    local b = bankButtons[host]
+    if b then b:Show(); return end
+    b = CreateFrame("Button", nil, host, "UIPanelButtonTemplate")
+    bankButtons[host] = b
+    b:SetText("Consumables")
+    b:SetSize(math.max(96, (b:GetFontString() and b:GetFontString():GetStringWidth() or 76) + 24), 20)
+    if host == _G.EUI_BankFrame and _G.EUI_BankSearchBox then
+        b:SetPoint("RIGHT", _G.EUI_BankSearchBox, "LEFT", -6, 0)   -- in its header, left of the search box
+    elseif host.CloseButton then
+        b:SetPoint("RIGHT", host.CloseButton, "LEFT", -2, 0)
+    else
+        b:SetPoint("TOPRIGHT", host, "TOPRIGHT", -28, -2)
+    end
+    b:SetFrameLevel(host:GetFrameLevel() + 20)
+    b:SetScript("OnClick", function()
+        if frame and frame:IsShown() then
+            frame:Hide()
+        else
+            QPP:ShowConsumablesWindow("bankbutton")
+        end
+    end)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:SetText("Raid consumables")
+        GameTooltip:AddLine("Quinta's Raid Consumables: your list, what's missing, and taking it from the bank.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    QPP:SkinTree(b)
+end
+
+local bankEvents = CreateFrame("Frame")
+pcall(bankEvents.RegisterEvent, bankEvents, "BANKFRAME_OPENED")
+pcall(bankEvents.RegisterEvent, bankEvents, "BANKFRAME_CLOSED")
+bankEvents:SetScript("OnEvent", function(_, event)
+    if event == "BANKFRAME_OPENED" then
+        -- bag addons show their bank window a moment after the event: look again if it isn't up yet
+        local function Place(tries)
+            local host = QPP:BankWindow()
+            if host then
+                MakeBankButton(host)
+                -- opened by the bank (setting "Open it when I open my bank"): dock it to the bank
+                if frame and frame:IsShown() and autoOpenedBy == "bank" then QPP:DockConsumables(host) end
+            elseif tries > 0 then C_Timer.After(0.25, function() Place(tries - 1) end) end
+        end
+        C_Timer.After(0.05, function() Place(8) end)
     else
         QPP:UndockConsumables()
     end
