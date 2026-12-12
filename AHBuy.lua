@@ -123,11 +123,18 @@ local function Begin()
         Notify()
         return false
     end
-    local i = QPP:FindConsumable(item.id)
-    item.need = i and QPP:ConsumableBuyNeed(QPP:GetConsumables()[i]) or 0
-    QPP:Trace("buy list: %s, %d missing", QPP:ConsumableInfo(item.id) or item.id, item.need)
-    if item.need <= 0 then return false end
-    item.name = QPP:ConsumableInfo(item.id)
+    if item.mat then   -- a crafting mat (Buy mats): what's left of the amount worked out at the start
+        item.need = item.left or 0
+        QPP:Trace("mats: %s, %d to buy", QPP:ConsumableInfo(item.id) or item.id, item.need)
+        if item.need <= 0 then return false end
+        item.name = ("%s (for %s)"):format(QPP:ConsumableInfo(item.id), QPP:ConsumableInfo(item.forID))
+    else
+        local i = QPP:FindConsumable(item.id)
+        item.need = i and QPP:ConsumableBuyNeed(QPP:GetConsumables()[i]) or 0
+        QPP:Trace("buy list: %s, %d missing", QPP:ConsumableInfo(item.id) or item.id, item.need)
+        if item.need <= 0 then return false end
+        item.name = QPP:ConsumableInfo(item.id)
+    end
     item.tries, item.keyWaits, item.throttleWaits, item.qty, item.auction, item.mode = 0, 0, 0, nil, nil, nil
     buy.quote = nil
     Search()
@@ -163,6 +170,7 @@ local function Finish()
         credit[item.id] = { qty = left + missing, untilT = GetTime() + CREDIT_FOR }
     end
     local got = (buy.got or 0) + missing
+    if item and item.mat then item.left = math.max(0, (item.left or 0) - got) end
     if item then
         QPP:Trace("purchase done: %s, %d from chat, %d counted without it", QPP:ConsumableInfo(item.id) or item.id,
             buy.got or 0, missing)
@@ -327,6 +335,33 @@ local function CancelQuote()
     if buy.state == "quoting" or buy.state == "confirm" then
         pcall(C_AuctionHouse.CancelCommoditiesPurchase)
     end
+end
+
+-- Buy mats: the reagents for crafting what's missing of one item (vials aside), one after
+-- another like "Buy all missing"
+function QPP:StartBuyingMats(id)
+    if not self:CanBuyHere() then return false, "Open the auction house first." end
+    if buy.state == "buying" then return false, WAIT_TEXT end
+    local plan = self:MatsPlan(id)
+    if not plan then return false, "That one can't be crafted." end
+    if plan.missing <= 0 then return false, "Nothing missing, so no mats needed." end
+    if plan.toBuy <= 0 then return false, "You have all the mats for it (vials aside)." end
+    CancelQuote()
+    buy.queue = {}
+    for _, m in ipairs(plan.mats) do
+        if m.buy > 0 then buy.queue[#buy.queue + 1] = { id = m.id, mat = true, left = m.buy, forID = id } end
+    end
+    self:Trace("buy mats for %s: %d reagent(s), %d craft(s)", self:ConsumableInfo(id) or id, #buy.queue, plan.crafts)
+    buy.index, buy.bought, buy.spent, buy.message, buy.quote = 0, 0, 0, nil, nil
+    buy.state = "searching"
+    Next()
+    return true
+end
+
+-- the item whose mats are being bought right now, if any
+function QPP:BuyingMatsFor()
+    local item = Current()
+    if item and item.mat and buy.state ~= "idle" and buy.state ~= "done" then return item.forID end
 end
 
 function QPP:StopBuying()

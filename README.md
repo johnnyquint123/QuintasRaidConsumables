@@ -14,6 +14,8 @@ At the bank you can take out what your raid time needs, take out only the surplu
 
 At the auction house there's a Consumables button next to the close button. You can buy everything that's missing at once or one item at a time. If Auctionator is installed it shows prices, can make a shopping list with the missing amounts, and buys right away when the price is close to Auctionator's. If the price is higher, it asks you to confirm first. This can be turned off in the settings. Everything you buy goes to your mailbox, so the addon reads the "You won an auction" line in chat and counts it under Mail. That way it never offers to buy the same thing twice, and it won't start another purchase until the last one has gone through.
 
+**Crafting:** craftable items get a second line with what one craft takes, what the mats for one cost next to the item's own price (green when crafting is cheaper), and what the mats for the missing ones still cost. At the auction house a Buy mats button on that line buys them, minus what you already have in your bags, bank and mail. Vials are left out, since vendors sell them.
+
 **Combat log:** when you enter a raid it turns on Advanced Combat Logging and the combat log, for Warcraft Logs or your own statistics. It keeps logging the whole raid night, also while you run back from the graveyard, and stops when you leave the raid group. A log you or another addon started is left alone. You can turn this off in the settings.
 
 If you use EllesmereUI, there's an option to match its look.

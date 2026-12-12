@@ -9,6 +9,7 @@ local _, QPP = ...
 local W, H = 842, 500                          -- starting size
 local MIN_W, MIN_H, MAX_W, MAX_H = 802, 320, 1400, 1100
 local ROW_H, HEADER_H = 22, 20
+local MAT_H = 18   -- the mats line under a craftable item
 
 -- Columns. The arrows, icon and name sit on the left; the number columns are
 -- measured from the right edge, so when the window gets wider the name column grows.
@@ -36,6 +37,7 @@ local SORTS = {
 local frame, scroll, listChild, totalText, noteText, statusText, addBox, listButton, raidBox, sortDrop, raidCheck
 local buyBar   -- the "buy from here" bar at the auction house
 local itemRows, headerRows, headings = {}, {}, {}
+local matRows = {}   -- the mats line under each craftable item
 local autoOpenedBy
 local opening = false   -- true while the pack itself is showing the window
 
@@ -516,7 +518,7 @@ local function ItemRow(i)
     row.buyNow:SetScript("OnClick", function()
         if not row.itemID then return end
         local state = QPP.ahBuy.state
-        if QPP:BuyingItemID() == row.itemID and state ~= "idle" and state ~= "done" then
+        if QPP:BuyingItemID() == row.itemID and not QPP:BuyingMatsFor() and state ~= "idle" and state ~= "done" then
             QPP:BuyStep()
         else
             local ok, message = QPP:QuickBuy(row.itemID)   -- straight to the exact price
@@ -534,6 +536,7 @@ local function ItemRow(i)
     end)
     row.buyNow:SetScript("OnLeave", function() GameTooltip:Hide() end)
     row.buyNow:Hide()
+
 
     row.remove = CreateFrame("Button", nil, row, "UIPanelCloseButton")
     row.remove.qppSkin = "close"
@@ -572,11 +575,142 @@ end
 -- the row's Buy button: hidden away from the auction house and when nothing is missing;
 -- for the item being bought it shows the next step
 local BUSY = { searching = true, quoting = true, buying = true }
+-- The mats line under a craftable item: what one craft takes, what one item's worth of mats
+-- costs (Price: green when cheaper than buying the item), what the mats for the missing ones
+-- still cost (Cost), and Buy mats at the auction house
+local function MatsTooltip(owner, id)
+    local plan = id and QPP:MatsPlan(id)
+    if not plan then return end
+    GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
+    GameTooltip:SetText(("Crafting %s"):format((QPP:ConsumableInfo(id))))
+    GameTooltip:AddLine(plan.makes > 1 and ("One craft makes %d. It takes:"):format(plan.makes) or "One craft takes:",
+        1, 1, 1)
+    for _, m in ipairs(plan.mats) do
+        if not m.vial then   -- vials: from a vendor, not bought here
+            GameTooltip:AddDoubleLine(("%d %s"):format(m.per, (QPP:ConsumableInfo(m.id))),
+                m.price and (Money(m.per * m.price) .. "  |cff888888(" .. Money(m.price) .. " each)|r") or "no price",
+                1, 1, 1, 1, 1, 1)
+        end
+    end
+    local price = QPP:ConsumablePrice(id)
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddDoubleLine("Mats for one", Money(plan.perItem) .. (plan.unpriced > 0 and " |cff888888+ unpriced|r" or ""),
+        1, 0.82, 0, 1, 1, 1)
+    GameTooltip:AddDoubleLine("Buying one", Money(price), 1, 0.82, 0, 1, 1, 1)
+    if plan.missing > 0 then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(("For the %d missing: %d craft(s)."):format(plan.missing, plan.crafts), 1, 1, 1)
+        for _, m in ipairs(plan.mats) do
+            if not m.vial then
+                local name = QPP:ConsumableInfo(m.id)
+                if m.buy > 0 then
+                    GameTooltip:AddDoubleLine(name, ("buy %d (have %d of %d)  %s"):format(m.buy, m.have, m.need,
+                        m.price and Money(m.buy * m.price) or "no price"), 1, 1, 1, 1, 0.82, 0)
+                else
+                    GameTooltip:AddDoubleLine(name, ("have %d of %d"):format(m.have, m.need), 1, 1, 1, 0.25, 1, 0.25)
+                end
+            end
+        end
+        GameTooltip:AddDoubleLine("Mats to buy", Money(plan.cost), 1, 0.82, 0, 1, 1, 1)
+    end
+    GameTooltip:Show()
+end
+
+local function MatRow(i)
+    local row = matRows[i]
+    if row then return row end
+    row = CreateFrame("Frame", nil, listChild)
+    row:SetHeight(MAT_H)
+    row:EnableMouse(true)
+    row.stripe = row:CreateTexture(nil, "BACKGROUND")
+    row.stripe:SetAllPoints()
+    row.stripe:SetColorTexture(1, 1, 1, 0.04)
+    row.text = row:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    row.text:SetPoint("LEFT", row, "LEFT", COL.name + 8, 0)
+    row.text:SetPoint("RIGHT", row, "RIGHT", COL.need - 4, 0)
+    row.text:SetJustifyH("LEFT")
+    row.text:SetWordWrap(false)
+    row.price = Cell(row, COL.price, COL.priceW, "RIGHT")
+    row.cost = Cell(row, COL.cost, COL.costW, "RIGHT")
+
+    -- Buy mats: the reagents to craft what's missing (vials aside: vendors sell them)
+    row.buyMats = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    row.buyMats:SetSize(COL.buyNowW, 16)
+    row.buyMats:SetPoint("RIGHT", row, "RIGHT", COL.buyNow, 0)
+    row.buyMats:SetText("Buy mats")
+    row.buyMats:SetScript("OnClick", function()
+        if not row.itemID then return end
+        local state = QPP.ahBuy.state
+        if QPP:BuyingMatsFor() == row.itemID and state ~= "idle" and state ~= "done" then
+            QPP:BuyStep()
+        else
+            local ok, message = QPP:StartBuyingMats(row.itemID)
+            if not ok then Status(message) end
+        end
+    end)
+    row.buyMats:SetScript("OnEnter", function(self) MatsTooltip(self, row.itemID) end)
+    row.buyMats:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    row.buyMats:Hide()
+    row:SetScript("OnEnter", function(self) MatsTooltip(self, self.itemID) end)
+    row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    matRows[i] = row
+    QPP:SkinTree(row)
+    return row
+end
+
+local function FillMatRow(row, d, stripe)
+    local plan = QPP:MatsPlan(d.id)
+    row.itemID, row.needCount, row.skipped = d.id, d.buyNeed, d.skip
+    row.stripe:SetShown(stripe)
+    local parts = {}
+    for _, m in ipairs(plan.mats) do
+        if not m.vial then parts[#parts + 1] = ("%d %s"):format(m.per, (QPP:ConsumableInfo(m.id))) end
+    end
+    row.text:SetText(("Mats%s: %s"):format(plan.makes > 1 and (" (makes %d)"):format(plan.makes) or "",
+        table.concat(parts, ", ")))
+    local hasPrice = plan.priced > 0   -- at least one mat has a price
+    local perItem = hasPrice and plan.perItem or nil
+    local text = Money(perItem)
+    if perItem and d.price and plan.unpriced == 0 then
+        text = (perItem < d.price and "|cff40ff40" or "|cffff7070") .. text .. "|r"
+    end
+    row.price:SetText(text)
+    row.cost:SetText(d.buyNeed > 0 and not d.skip and Money(hasPrice and plan.cost or nil) or "")
+    local dim = d.skip and 0.4 or 1
+    row.text:SetAlpha(dim); row.price:SetAlpha(dim); row.cost:SetAlpha(dim)
+end
+
+local function RefreshRowMats(row)
+    local b = row.buyMats
+    if not row.itemID or not row:IsShown() or not QPP:CanBuyHere() or not QPP:CanCraft(row.itemID) then
+        b:Hide()
+        return
+    end
+    local state = QPP.ahBuy.state
+    local current = QPP:BuyingMatsFor() == row.itemID
+    if not current and ((row.needCount or 0) <= 0 or row.skipped) then b:Hide(); return end
+    local label, enabled = "Buy mats", state ~= "buying"
+    if current then
+        local item = QPP.ahBuy.queue[QPP.ahBuy.index]
+        if BUSY[state] then label, enabled = "...", false
+        elseif state == "unsure" then label = "Look again"
+        elseif state == "ready" then
+            if item and (item.qty or 0) > 0 then label = ("Buy %d"):format(item.qty)
+            else label, enabled = "None", false end
+        elseif state == "confirm" then label = "Confirm"
+        elseif state == "noanswer" then label = "Retry" end
+    end
+    b:SetText(label)
+    b:SetEnabled(enabled)
+    b:Show()
+end
+
 local function RefreshRowBuy(row)
     local b = row.buyNow
     if not row.itemID or not row:IsShown() then b:Hide(); return end
     local state = QPP.ahBuy.state
-    local current = QPP:BuyingItemID() == row.itemID and state ~= "idle" and state ~= "done"
+    local current = QPP:BuyingItemID() == row.itemID and not QPP:BuyingMatsFor() and state ~= "idle" and state ~= "done"
     if not QPP:CanBuyHere() or (not current and ((row.needCount or 0) <= 0 or row.skipped)) then
         b:Hide()
         return
@@ -731,7 +865,7 @@ function QPP:UpdateConsumablesWindow()
     if failed then Status(failed) end
 
     local manual = self:GetConsSort() == "manual"
-    local y, nItem, nHeader = 0, 0, 0
+    local y, nItem, nHeader, nMat = 0, 0, 0, 0
     local toBuy, totalCost, unpriced, withdraw, count, toFarm = 0, 0, 0, 0, 0, 0
     for _, sec in ipairs(self.consSections) do
         local list = Sorted(bySection[sec.key])
@@ -771,12 +905,24 @@ function QPP:UpdateConsumablesWindow()
                     withdraw = withdraw + FillItemRow(row, d, pos, #list, manual, pos % 2 == 0)
                     row:Show()
                     y = y + ROW_H
+                    if self:CanCraft(d.id) then
+                        nMat = nMat + 1
+                        local mr = MatRow(nMat)
+                        mr:ClearAllPoints()
+                        mr:SetPoint("TOPLEFT", listChild, "TOPLEFT", 0, -y)
+                        mr:SetPoint("RIGHT", listChild, "RIGHT", 0, 0)
+                        FillMatRow(mr, d, pos % 2 == 0)
+                        mr:Show()
+                        RefreshRowMats(mr)
+                        y = y + MAT_H
+                    end
                 end
                 y = y + 4
             end
         end
     end
     for i = nItem + 1, #itemRows do itemRows[i]:Hide(); itemRows[i].itemID = nil end
+    for i = nMat + 1, #matRows do matRows[i]:Hide(); matRows[i].itemID = nil end
     for i = nHeader + 1, #headerRows do headerRows[i]:Hide() end
     listChild:SetHeight(math.max(1, y))
 
@@ -1249,6 +1395,7 @@ end
 function QPP:UpdateBuyBar()
     if not buyBar then return end
     for _, row in ipairs(itemRows) do RefreshRowBuy(row) end
+    for _, row in ipairs(matRows) do RefreshRowMats(row) end
     if self:IsBankOpen() and not self:CanBuyHere() then return UpdateBankBar() end
     buyBar.take:Hide()
     buyBar.takeExtra:Hide()

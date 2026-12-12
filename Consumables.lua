@@ -686,16 +686,23 @@ local function ScanMail()
     for _, e in ipairs(QPP:GetConsumables()) do
         if counts[e.id] then mail[e.id] = counts[e.id] end
     end
-    for _, e in ipairs(QPP:GetConsumables()) do
-        if before[e.id] ~= mail[e.id] then MailLog("inbox", e.id, before[e.id], mail[e.id]) end
+    for id, n in pairs(counts) do   -- crafting mats too (Buy mats)
+        if not mail[id] and QPP:IsRecipeMat(id) then mail[id] = n end
+    end
+    local changed = {}
+    for k in pairs(before) do changed[k] = true end
+    for k in pairs(mail) do changed[k] = true end
+    for k in pairs(changed) do
+        if before[k] ~= mail[k] then MailLog("inbox", k, before[k], mail[k]) end
     end
     QPP:ConsDB().mailSeenAt = time()
 end
 
 -- Won at the auction house: it's in your mailbox now (Mail, until you take it out).
--- Only for items on your list; returns true if it was counted.
+-- Only for items on your list and their crafting mats; returns true if it was counted.
 function QPP:AddWonToMail(id, count)
-    if not id or not count or count <= 0 or not self:FindConsumable(id) then return false end
+    if not id or not count or count <= 0 then return false end
+    if not self:FindConsumable(id) and not self:IsRecipeMat(id) then return false end
     local mail = MailDB()
     MailLog("won", id, mail[id], (mail[id] or 0) + count)
     mail[id] = (mail[id] or 0) + count
@@ -718,6 +725,60 @@ function QPP:ConsumableCounts(id)
     end
     local seen = snapshot[id] or 0
     return bags, seen, seen > 0, mail
+end
+
+---------------------------------------------------------------------------
+-- Mats: what it takes to craft what's missing (QPP.recipes in ConsumableData.lua), for
+-- "Buy mats" at the auction house
+---------------------------------------------------------------------------
+local matSet
+function QPP:IsRecipeMat(id)
+    if not matSet then
+        matSet = {}
+        for _, r in pairs(self.recipes or {}) do
+            for k = 2, #r do matSet[r[k][1]] = true end
+        end
+    end
+    return matSet[id] or false
+end
+
+function QPP:CanCraft(id) return (self.recipes and self.recipes[id]) ~= nil end
+
+-- How many crafts cover what's missing, and per reagent: count per craft, needed, what you
+-- have (bags, bank, mail) and what's left to buy. Vials aren't bought: vendors sell them.
+function QPP:MatsPlan(id)
+    local r = self.recipes and self.recipes[id]
+    if not r then return nil end
+    local i = self:FindConsumable(id)
+    local missing = i and self:ConsumableBuyNeed(self:GetConsumables()[i]) or 0
+    local makes = math.max(1, r[1] or 1)
+    local crafts = math.ceil(missing / makes)
+    -- prices (Auctionator): one item's worth of mats, and what's left to buy for the missing
+    -- ones; vials aren't priced (vendors). unpriced: mats Auctionator has no price for
+    local plan = { id = id, missing = missing, makes = makes, crafts = crafts, mats = {}, toBuy = 0,
+        perItem = 0, cost = 0, priced = 0, unpriced = 0 }
+    for k = 2, #r do
+        local matID, per = r[k][1], r[k][2]
+        local need = crafts * per
+        local bags, bank, _, mail = self:ConsumableCounts(matID)
+        local have = bags + bank + mail
+        local vial = self.vendorVials and self.vendorVials[matID] or false
+        local buy = vial and 0 or math.max(0, need - have)
+        local price = not vial and self:ConsumablePrice(matID) or nil
+        plan.mats[#plan.mats + 1] = { id = matID, per = per, need = need, have = have, buy = buy, vial = vial,
+            price = price }
+        plan.toBuy = plan.toBuy + buy
+        if not vial then
+            if price then
+                plan.priced = plan.priced + 1
+                plan.perItem = plan.perItem + per * price / makes
+                plan.cost = plan.cost + buy * price
+            else
+                plan.unpriced = plan.unpriced + 1
+            end
+        end
+    end
+    return plan
 end
 
 ---------------------------------------------------------------------------
@@ -952,7 +1013,11 @@ end
 local function SnapshotBank()
     if not bankOpen then return end
     local db = QPP:ConsDB()
-    for _, e in ipairs(db.items) do QPP:ConsumableCounts(e.id) end
+    for _, e in ipairs(db.items) do
+        QPP:ConsumableCounts(e.id)
+        local r = QPP.recipes and QPP.recipes[e.id]   -- and its crafting mats (Buy mats)
+        if r then for k = 2, #r do QPP:ConsumableCounts(r[k][1]) end end
+    end
     db.bankSeenAt = time()
 end
 
