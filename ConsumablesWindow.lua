@@ -741,9 +741,11 @@ local function FillItemRow(row, d, posInSection, sectionCount, manual, stripe)
 
     row.icon:SetTexture(d.icon)
     local color = d.quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[d.quality]
+    local crafts = QPP:KnowsRecipe(d.id)   -- you can craft it: green
     -- something else on the list cancels some of it: an orange ! after the name
     local stackNotes, clash = QPP:StackingNotes(d.id)
-    row.name:SetText((color and (color.hex .. d.name .. "|r") or d.name) .. (clash and "  |cffff9933!|r" or ""))
+    local nameText = crafts and ("|cff40ff40" .. d.name .. "|r") or (color and (color.hex .. d.name .. "|r") or d.name)
+    row.name:SetText(nameText .. (clash and "  |cffff9933!|r" or ""))
 
     -- blue: counted by raid time; grey: shown only (short, or a fixed amount); blank: no duration
     row.lasts.text:SetText(d.lastsSec and ((d.byTime and "|cff40d0ff" or "|cff999999") .. Duration(d.lastsSec) .. "|r")
@@ -789,6 +791,7 @@ local function FillItemRow(row, d, posInSection, sectionCount, manual, stripe)
             or ("In your mail: %d. Counted as yours: take them from a mailbox."):format(d.mail)
     end
     if d.skip then tips[#tips + 1] = "Skipped: not counted as missing and not bought." end
+    if crafts then tips[#tips + 1] = "|cff40ff40You can craft this.|r" end
     if d.quest then
         local mats = {}
         for _, m in ipairs(d.quest.mats) do mats[#mats + 1] = ("%d %s"):format(m[2], (QPP:ConsumableInfo(m[1]))) end
@@ -943,6 +946,10 @@ function QPP:UpdateConsumablesWindow()
     local notes = {}
     if not seen then notes[#notes + 1] = "Open your bank once so its contents can be counted." end
     if not self:HasAuctionator() then notes[#notes + 1] = "Auctionator isn't loaded: no prices or shopping list." end
+    local unscanned = self:UnscannedProfessions()
+    if #unscanned > 0 then
+        notes[#notes + 1] = ("Open your %s window once to show what you can craft (green)."):format(table.concat(unscanned, " and "))
+    end
     if seen then notes[#notes + 1] = "Bank last seen " .. date("%d %b %H:%M", seen) .. "." end
     noteText:SetText(table.concat(notes, "  "))
     listButton:SetEnabled(self:HasAuctionator() and toBuy > 0)

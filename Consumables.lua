@@ -782,6 +782,124 @@ function QPP:MatsPlan(id)
 end
 
 ---------------------------------------------------------------------------
+-- Recipes you know: read from your profession windows (the game only tells while one is
+-- open) and kept per character. An item you can craft shows its name in green.
+---------------------------------------------------------------------------
+local itemBySpell
+local function ItemBySpell()
+    if not itemBySpell then
+        itemBySpell = {}
+        for item, r in pairs(QPP.recipes or {}) do
+            if r.spell then itemBySpell[r.spell] = item end
+        end
+    end
+    return itemBySpell
+end
+
+local function KnownDB()
+    local c = QPP:ConsDB()
+    c.knownRecipes = c.knownRecipes or {}   -- [recipe spell] = true
+    c.scannedProfs = c.scannedProfs or {}   -- [profession name] = when its window was read
+    return c.knownRecipes, c.scannedProfs
+end
+
+function QPP:KnowsRecipe(id)
+    local r = self.recipes and self.recipes[id]
+    if not (r and r.spell) then return false end
+    local known = KnownDB()
+    if known[r.spell] then return true end
+    if IsPlayerSpell then
+        local ok, yes = pcall(IsPlayerSpell, r.spell)
+        if ok and yes == true then return true end
+    end
+    return false
+end
+
+-- the open profession window: which of our recipes it has, learned or not
+local function ScanTradeSkill()
+    local T = C_TradeSkillUI
+    if not (T and T.GetAllRecipeIDs and T.GetRecipeInfo) then return end
+    local ok, ids = pcall(T.GetAllRecipeIDs)
+    if not ok or type(ids) ~= "table" or #ids == 0 then return end
+    local known, scanned = KnownDB()
+    local map, changed = ItemBySpell(), false
+    for _, rid in ipairs(ids) do
+        if map[rid] then
+            local ok2, info = pcall(T.GetRecipeInfo, rid)
+            -- learned ones only: a recipe isn't unlearned, and a half-loaded list mustn't undo one
+            if ok2 and type(info) == "table" and info.learned and not known[rid] then
+                known[rid], changed = true, true
+            end
+        end
+    end
+    local name
+    if T.GetBaseProfessionInfo then
+        local ok3, p = pcall(T.GetBaseProfessionInfo)
+        if ok3 and type(p) == "table" then name = p.professionName end
+    end
+    if not name and T.GetTradeSkillLine then
+        local ok3, _, lineName = pcall(T.GetTradeSkillLine)
+        if ok3 then name = lineName end
+    end
+    if type(name) == "string" and name ~= "" then scanned[name] = time() end
+    QPP:Trace("profession window %s: %d recipes", tostring(name), #ids)
+    if changed then QPP:RefreshConsumables() end
+end
+
+-- your crafting professions (names), for "open its window once"
+local GATHERING = { Herbalism = true, Mining = true, Skinning = true, Fishing = true }
+function QPP:CraftingProfessions()
+    local out = {}
+    if GetProfessions and GetProfessionInfo then
+        local ok, a, b, c, d, e, f = pcall(GetProfessions)
+        if ok then
+            for _, index in pairs({ a, b, c, d, e, f }) do
+                local ok2, name = pcall(GetProfessionInfo, index)
+                if ok2 and type(name) == "string" and not GATHERING[name] then out[#out + 1] = name end
+            end
+        end
+    end
+    if #out == 0 and GetNumSkillLines and GetSkillLineInfo then
+        local CRAFTS = { Alchemy = true, Blacksmithing = true, Cooking = true, Enchanting = true, Engineering = true,
+            ["First Aid"] = true, Leatherworking = true, Tailoring = true, Poisons = true }
+        for i = 1, GetNumSkillLines() or 0 do
+            local ok, name = pcall(GetSkillLineInfo, i)
+            if ok and CRAFTS[name] then out[#out + 1] = name end
+        end
+    end
+    return out
+end
+
+-- crafting professions whose window hasn't been opened yet (so their recipes aren't known)
+function QPP:UnscannedProfessions()
+    local _, scanned = KnownDB()
+    local out = {}
+    for _, name in ipairs(self:CraftingProfessions()) do
+        if not scanned[name] then out[#out + 1] = name end
+    end
+    return out
+end
+
+local tradeEvents = CreateFrame("Frame")
+for _, ev in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "TRADE_SKILL_DATA_SOURCE_CHANGED", "NEW_RECIPE_LEARNED" }) do
+    pcall(tradeEvents.RegisterEvent, tradeEvents, ev)
+end
+local scanQueued = false
+tradeEvents:SetScript("OnEvent", function(_, event, recipeID)
+    if not QPP.db then return end
+    if event == "NEW_RECIPE_LEARNED" then
+        if type(recipeID) == "number" and ItemBySpell()[recipeID] then
+            KnownDB()[recipeID] = true
+            QPP:RefreshConsumables()
+        end
+        return
+    end
+    if scanQueued then return end
+    scanQueued = true
+    C_Timer.After(0.5, function() scanQueued = false; ScanTradeSkill() end)
+end)
+
+---------------------------------------------------------------------------
 -- Raid time: items whose buff has a duration are counted from how long you raid
 ---------------------------------------------------------------------------
 function QPP:GetRaidHours()
