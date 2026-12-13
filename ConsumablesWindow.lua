@@ -1634,15 +1634,44 @@ function QPP:BankWindow()
     end
 end
 
+-- EllesmereUI's bank header: its row of tools is [show bags][sort][search box] on the right,
+-- or (its WoW Forever style) a wide search box with [show bags][sort] after it. The button goes
+-- left of that row, or next to the "Bank" title when the search box fills the row.
+local function PlaceOnEUIBank(b, host)
+    local search, bags = _G.EUI_BankSearchBox, host._bagsBtn
+    local first = bags or search
+    b:ClearAllPoints()
+    local sLeft, fLeft = search and search:GetLeft(), first and first:GetLeft()
+    if search and first and first ~= search and sLeft and fLeft and sLeft < fLeft then
+        -- the search box comes first and fills the row: next to the title
+        local count = host._headerItemCount or host._headerTitle
+        if count then
+            b:SetPoint("LEFT", count, "RIGHT", 10, 0)
+            return
+        end
+    end
+    if bags then
+        b:SetPoint("RIGHT", bags, "LEFT", -8, 0)
+    elseif search then
+        b:SetPoint("RIGHT", search, "LEFT", -45, 0)   -- clear of the sort button (24 wide, 13 off the box)
+    else
+        b:SetPoint("TOPRIGHT", host, "TOPRIGHT", -40, -6)
+    end
+end
+
 local function MakeBankButton(host)
     local b = bankButtons[host]
-    if b then b:Show(); return end
+    if b then
+        b:Show()
+        if host == _G.EUI_BankFrame then PlaceOnEUIBank(b, host) end   -- its layout can change
+        return
+    end
     b = CreateFrame("Button", nil, host, "UIPanelButtonTemplate")
     bankButtons[host] = b
     b:SetText("Consumables")
     b:SetSize(math.max(96, (b:GetFontString() and b:GetFontString():GetStringWidth() or 76) + 24), 20)
-    if host == _G.EUI_BankFrame and _G.EUI_BankSearchBox then
-        b:SetPoint("RIGHT", _G.EUI_BankSearchBox, "LEFT", -6, 0)   -- in its header, left of the search box
+    if host == _G.EUI_BankFrame then
+        PlaceOnEUIBank(b, host)
     elseif host.CloseButton then
         b:SetPoint("RIGHT", host.CloseButton, "LEFT", -2, 0)
     else
@@ -1832,6 +1861,22 @@ local function BuildOptions()
     reloadNote:SetScript("OnClick", function() ReloadUI() end)
     reloadNote:Hide()
     UI.Section(panel, looks, euiHint, nil, 26)
+
+    -- Gourmand (WoW Forever legacy talent): food buffs last longer, per character
+    local foodHead = UI.Header(panel, "Food (Gourmand)")
+    foodHead:SetPoint("TOPLEFT", euiHint, "BOTTOMLEFT", -26, -56)   -- clear of "Reload to apply"
+    local gourmand = UI.Slider(panel, "Gourmand legacy talent on this character", 0, 3, 1,
+        function() return QPP:GourmandRank() end,
+        function(v) QPP:SetGourmandRank(v) end,
+        function(v) return v == 0 and "None" or ("Rank %d (+%d%%)"):format(v, ({ 33, 67, 100 })[v]) end)
+    gourmand:SetPoint("TOPLEFT", foodHead, "BOTTOMLEFT", 0, -8)
+    local foodHint = panel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    foodHint:SetPoint("TOPLEFT", gourmand, "BOTTOMLEFT", 0, -4)
+    foodHint:SetWidth(250)
+    foodHint:SetJustifyH("LEFT")
+    foodHint:SetText("Well Fed food lasts 33/67/100% longer with it, so you need fewer for your raid time. It sets itself when you eat a food from the list.")
+    UI.Section(panel, foodHead, foodHint)
+
 
     panel:SetScript("OnShow", function()
         UI.RefreshAll()

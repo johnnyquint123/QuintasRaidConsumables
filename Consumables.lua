@@ -979,10 +979,65 @@ end
 -- own text, for items not on the list).
 -- Order: measured, then the list, then the description. The description comes last because
 -- it can name other times than the buff's own (it once gave flasks 4 hours instead of 2).
-function QPP:ConsumableDuration(id)
+---------------------------------------------------------------------------
+-- Gourmand (WoW Forever legacy talent, Resourcefulness tree): buffs from eating food last
+-- 33/67/100% longer at rank 1/2/3. It's per character, so it's kept with the character's
+-- list. You can set it in the settings, and it's worked out by itself when a food buff is on
+-- you: the buff's length against the food's own.
+---------------------------------------------------------------------------
+function QPP:GourmandRank()
+    local r = self:ConsDB().gourmand
+    return (type(r) == "number" and r >= 0 and r <= 3) and r or 0
+end
+
+function QPP:SetGourmandRank(rank)
+    self:ConsDB().gourmand = rank
+    self:RefreshConsumables()
+end
+
+local function GourmandScale(rank) return 1 + (rank or 0) / 3 end
+
+-- Food that Gourmand lengthens: food you eat for a Well Fed buff (the list's Well Fed foods,
+-- or a Food & Drink item you added whose description says you become well fed). Not rums,
+-- Dragonbreath Chili or other drinks and snacks with their own buff.
+local gourmandFood = {}
+local wellFedWord
+function QPP:IsGourmandFood(id)
+    local rules = QPP.stacking and QPP.stacking[id]
+    if rules then return rules.group == "food" end
+    LoadPresets()
+    if presetSections[id] then return false end
+    if gourmandFood[id] ~= nil then return gourmandFood[id] end
+    if not (C_Item and C_Item.GetItemInfoInstant and C_Item.GetItemSpell and C_Spell and C_Spell.GetSpellDescription) then return false end
+    local ok, _, _, _, _, _, classID, subClassID = pcall(C_Item.GetItemInfoInstant, id)
+    if not (ok and classID == 0 and subClassID == 5) then gourmandFood[id] = false; return false end
+    if not wellFedWord then
+        local name = C_Spell.GetSpellName and C_Spell.GetSpellName(19705)   -- Well Fed
+        if not Readable(name) then return false end
+        wellFedWord = name:lower()
+    end
+    local ok2, _, spellID = pcall(C_Item.GetItemSpell, id)
+    local desc = ok2 and spellID and C_Spell.GetSpellDescription(spellID)
+    if not Readable(desc) or type(desc) ~= "string" or desc == "" then return false end   -- not loaded yet: ask again later
+    gourmandFood[id] = desc:lower():find(wellFedWord, 1, true) ~= nil
+    return gourmandFood[id]
+end
+
+-- The buff's length without Gourmand (see QPP:ConsumableDuration)
+local function BaseDuration(self, id)
     -- durations read from descriptions before the list came first: read again, once
     if self.db.consDetectedVersion ~= 2 then
         self.db.consDetected, self.db.consDetectedVersion = nil, 2
+    end
+    -- food measured before Gourmand was counted could hold another character's Gourmand:
+    -- measure again (food is now kept without it)
+    if self.db.consFoodGourmandFixed ~= 1 then
+        if self.db.consDurations then
+            for cid in pairs(self.db.consDurations) do
+                if self:IsGourmandFood(cid) then self.db.consDurations[cid] = nil end
+            end
+        end
+        self.db.consFoodGourmandFixed = 1
     end
     -- buffs that last longer since they were measured (the 12 Dec 2026 update): measure again
     local changed = QPP.durationsChanged
@@ -1009,6 +1064,18 @@ function QPP:ConsumableDuration(id)
     detected = self.db.consDetected and self.db.consDetected[id]
     if detected then return detected, false, "description" end
     return nil, false, nil
+end
+
+-- Buff duration in minutes, for counting by raid time; nil = instant or short (under 10
+-- minutes). Second: measured in game. Third: where it came from ("measured", "list",
+-- "description"). Food includes this character's Gourmand.
+function QPP:ConsumableDuration(id)
+    local minutes, measured, source = BaseDuration(self, id)
+    if minutes and self:IsGourmandFood(id) then
+        local rank = self:GourmandRank()
+        if rank > 0 then minutes = math.floor(minutes * GourmandScale(rank) + 0.5) end
+    end
+    return minutes, measured, source
 end
 
 -- What the Lasts column shows, in seconds: the lasting buff above, or a short one (under 10
@@ -1100,6 +1167,70 @@ end
 
 -- Learn real durations: when one of your items' buffs is on you out of combat, read how long it lasts
 local itemSpell = {}
+
+-- The food buff on you (Well Fed, or a food's own buff), as the aura; nil if none
+local FOOD_AURAS = { 18192, 18194, 22730, 18125, 18141 }   -- food buffs not called Well Fed
+local wellFedName
+local function FoodAura()
+    for _, spellID in ipairs(FOOD_AURAS) do
+        local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, spellID)
+        if ok and type(aura) == "table" then return aura end
+    end
+    if not wellFedName and C_Spell and C_Spell.GetSpellName then
+        local name = C_Spell.GetSpellName(19705)   -- Well Fed
+        if Readable(name) then wellFedName = name end
+    end
+    if wellFedName and C_UnitAuras.GetAuraDataBySpellName then
+        local ok, aura = pcall(C_UnitAuras.GetAuraDataBySpellName, "player", wellFedName, "HELPFUL")
+        if ok and type(aura) == "table" then return aura end
+    end
+end
+
+-- The food you ate last (seen while eating), and the food buff already learned from
+local eating = { id = nil, at = 0, start = 0 }
+local learnedFoodBuff
+
+-- A food buff that came from a food you just ate: its length against the food's own gives
+-- this character's Gourmand rank (food on the list), or the food's own length (food that isn't)
+local function LearnFood()
+    if not eating.id or GetTime() - eating.at > 60 then return end
+    local aura = FoodAura()
+    if not aura then return end
+    local dur, exp = aura.duration, aura.expirationTime
+    if not (Readable(dur) and Readable(exp)) or type(dur) ~= "number" or dur <= 0 then return end
+    -- only a buff that came on after you started eating (not one you already had)
+    if exp - dur < eating.start - 5 then return end
+    local key = eating.id .. ":" .. exp
+    if learnedFoodBuff == key then return end
+    learnedFoodBuff = key
+    LoadPresets()
+    local listed = presetDurations[eating.id]
+    if listed and listed >= MIN_LASTING then
+        local ratio = dur / (listed * 60)
+        local rank = math.floor((ratio - 1) * 3 + 0.5)
+        if rank < 0 or rank > 3 or math.abs(ratio - GourmandScale(rank)) > 0.03 then return end   -- doesn't fit: leave it
+        local c = QPP:ConsDB()
+        if c.gourmand ~= rank then
+            local before = c.gourmand
+            c.gourmand = rank
+            if rank > 0 or before then
+                QPP:Print(rank > 0
+                    and ("Gourmand rank %d found on your food buff: food counts as lasting %d%% longer on this character."):format(rank, ({ 33, 67, 100 })[rank])
+                    or "No Gourmand on your food buff: food counts at its own length on this character.")
+            end
+            QPP:RefreshConsumables()
+        end
+    elseif dur >= MIN_LASTING * 60 then
+        -- not on the list: keep its own length (without this character's Gourmand)
+        QPP.db.consDurations = QPP.db.consDurations or {}
+        local minutes = math.floor(dur / 60 / GourmandScale(QPP:GourmandRank()) + 0.5)
+        if QPP.db.consDurations[eating.id] ~= minutes then
+            QPP.db.consDurations[eating.id] = minutes
+            QPP:RefreshConsumables()
+        end
+    end
+end
+
 local function LearnDurations()
     if InCombatLockdown() or not (C_Item and C_Item.GetItemSpell) then return end
     for _, e in ipairs(QPP:GetConsumables()) do
@@ -1113,7 +1244,12 @@ local function LearnDurations()
             local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, spellID)
             if ok and type(aura) == "table" and not (issecretvalue and issecretvalue(aura.duration))
                 and type(aura.duration) == "number" and aura.duration > 0 then
-                if aura.duration >= MIN_LASTING * 60 then
+                if QPP:IsGourmandFood(e.id) then
+                    -- its own aura is the eating (the buff comes after): note what you're eating
+                    local now = GetTime()
+                    if eating.id ~= e.id or now - eating.at > 40 then eating.start = now end
+                    eating.id, eating.at = e.id, now
+                elseif aura.duration >= MIN_LASTING * 60 then
                     QPP.db.consDurations = QPP.db.consDurations or {}
                     local minutes = math.floor(aura.duration / 60 + 0.5)
                     if QPP.db.consDurations[e.id] ~= minutes then
@@ -1133,6 +1269,7 @@ local function LearnDurations()
             end
         end
     end
+    LearnFood()
 end
 
 local function SnapshotBank()
@@ -1505,12 +1642,45 @@ local function Locked(bag, slot)
     return info and info.isLocked
 end
 
+-- In your chat (only you see it): what the Take buttons took out of the bank, or what went
+-- in, item by item, with links
+local function ReportMove()
+    local parts = {}
+    for _, t in ipairs(move.tasks or {}) do
+        if t.moved > 0 then
+            local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+            local ok, name, link = pcall(getInfo, t.id)
+            local label = (ok and (link or name)) or QPP:ConsumableInfo(t.id) or ("item " .. t.id)
+            parts[#parts + 1] = ("%dx %s"):format(t.moved, label)
+        end
+    end
+    if #parts == 0 then return end
+    QPP:Print((move.direction == "out" and "Took from the bank: " or "Put in the bank: ") .. table.concat(parts, ", "))
+end
+
 local function FinishMove(text)
     if move.ticker then move.ticker:Cancel() end
     move.active, move.ticker, move.pending = false, nil, nil
+    pcall(ReportMove)
     move.result = text
     QPP:RefreshConsumables()
 end
+
+-- How many of an item are in these containers right now
+local function CountIn(bags, id)
+    local n = 0
+    EachSlot(bags, function(_, _, info)
+        if info and info.itemID == id then n = n + (info.stackCount or 0) end
+    end)
+    return n
+end
+
+-- Each move is counted only once it has arrived: a task is done when the destination holds
+-- what it held at the start plus the task's amount. The game can take a moment to move items
+-- (and a pickup can do nothing while an earlier move is still on its way), so after each move
+-- it waits until the items show up (or a short while has passed), and at the end it checks
+-- every item again and finishes anything that didn't arrive.
+local MOVE_WAIT, MOVE_TRIES, MOVE_PASSES = 2, 6, 3
 
 local function MoveStep()
     if not bankOpen then return FinishMove("Stopped: the bank was closed.") end
@@ -1522,24 +1692,57 @@ local function MoveStep()
         return
     end
     move.cursorWaits = 0
-    if move.pending then
-        for _, p in ipairs(move.pending) do if Locked(p[1], p[2]) then return end end
+    local from = move.direction == "out" and BankBags() or PlayerBags()
+    local to = move.direction == "out" and PlayerBags() or BankBags()
+    local p = move.pending
+    if p then
+        for _, slot in ipairs(p.slots) do if Locked(slot[1], slot[2]) then return end end
+        -- wait until the items have arrived, or give up waiting after a moment (counted from what's there)
+        if CountIn(to, p.id) < p.expect then
+            if GetTime() < p.deadline then return end
+            -- it never arrived: try again, and after a few tries leave this item
+            local t = p.task
+            t.tries = (t.tries or 0) + 1
+            if t.tries >= MOVE_TRIES and not t.gaveUp then
+                t.gaveUp = true
+                move.failed[#move.failed + 1] = ("%d x %s"):format(t.base + t.amount - CountIn(to, t.id), (QPP:ConsumableInfo(t.id)))
+            end
+        end
         move.pending = nil
     end
     local t = move.tasks[move.index]
     if not t then
+        -- everything tried: anything that didn't arrive (and is still there to move) gets another go
+        if move.pass < MOVE_PASSES then
+            for i, task in ipairs(move.tasks) do
+                if not task.gaveUp and task.base + task.amount - CountIn(to, task.id) > 0 and CountIn(from, task.id) > 0 then
+                    move.pass, move.index = move.pass + 1, i
+                    return
+                end
+            end
+        end
+        local moved = 0
+        for _, task in ipairs(move.tasks) do moved = moved + task.moved end
+        move.moved = moved
         local done = (move.direction == "out" and "Took %d item(s) out of the bank." or "Put %d item(s) in the bank.")
-            :format(move.moved)
+            :format(moved)
         if #move.short > 0 then
             done = done .. " |cffff5050No room for " .. table.concat(move.short, ", ") .. ".|r"
         end
+        if #move.failed > 0 then
+            done = done .. " |cffff5050Didn't move (try again): " .. table.concat(move.failed, ", ") .. ".|r"
+        end
         return FinishMove("|cff40ff40" .. done .. "|r")
     end
-    local remaining = t.amount - t.moved
-    if remaining <= 0 then move.index = move.index + 1; return end
+    -- what has really arrived so far
+    local there = CountIn(to, t.id)
+    t.moved = math.max(0, math.min(t.amount, there - t.base))
+    local moved = 0
+    for _, task in ipairs(move.tasks) do moved = moved + task.moved end
+    move.moved = moved
+    local remaining = t.base + t.amount - there
+    if remaining <= 0 or t.gaveUp then move.index = move.index + 1; return end
 
-    local from = move.direction == "out" and BankBags() or PlayerBags()
-    local to = move.direction == "out" and PlayerBags() or BankBags()
     local maxStack = MaxStack(t.id)
     -- source: a stack that moves whole if there is one, otherwise the smallest bigger one (split)
     local sb, ss, sc
@@ -1575,21 +1778,36 @@ local function MoveStep()
         end
     end
     if not db then
+        t.gaveUp = true
         move.short[#move.short + 1] = ("%d x %s"):format(remaining, (QPP:ConsumableInfo(t.id)))
         move.index = move.index + 1
         return
     end
     local n = math.min(sc, remaining, room)
     if n == sc then C_Container.PickupContainerItem(sb, ss) else C_Container.SplitContainerItem(sb, ss, n) end
-    C_Container.PickupContainerItem(db, ds)
-    if CursorHasItem() then   -- didn't go in: put it back and leave this item
-        ClearCursor()
-        move.short[#move.short + 1] = ("%d x %s"):format(remaining, (QPP:ConsumableInfo(t.id)))
-        move.index = move.index + 1
+    if not CursorHasItem() then
+        -- the pickup did nothing (the game is still busy with the last move): try again shortly
+        t.tries = (t.tries or 0) + 1
+        if t.tries > MOVE_TRIES * 4 then
+            t.gaveUp = true
+            move.failed[#move.failed + 1] = ("%d x %s"):format(remaining, (QPP:ConsumableInfo(t.id)))
+            move.index = move.index + 1
+        end
         return
     end
-    t.moved, move.moved = t.moved + n, move.moved + n
-    move.pending = { { sb, ss }, { db, ds } }
+    C_Container.PickupContainerItem(db, ds)
+    if CursorHasItem() then
+        -- didn't go in: put it back and try again; after a few tries leave this item
+        ClearCursor()
+        t.tries = (t.tries or 0) + 1
+        if t.tries >= MOVE_TRIES then
+            t.gaveUp = true
+            move.failed[#move.failed + 1] = ("%d x %s"):format(remaining, (QPP:ConsumableInfo(t.id)))
+            move.index = move.index + 1
+        end
+        return
+    end
+    move.pending = { slots = { { sb, ss }, { db, ds } }, id = t.id, task = t, expect = there + n, deadline = GetTime() + MOVE_WAIT }
     if QPP.UpdateBuyBar then QPP:UpdateBuyBar() end
 end
 
@@ -1606,8 +1824,11 @@ function QPP:StartBankMove(direction, all)
         end
         return false, "Nothing from your list is in your bags."
     end
-    move.active, move.direction, move.tasks, move.index = true, direction, plan.tasks, 1
-    move.moved, move.short, move.pending, move.result, move.total = 0, {}, nil, nil, plan.total
+    -- what each item's destination holds now: its task is done when that has grown by its amount
+    local to = direction == "out" and PlayerBags() or BankBags()
+    for _, t in ipairs(plan.tasks) do t.base = CountIn(to, t.id) end
+    move.active, move.direction, move.tasks, move.index, move.pass = true, direction, plan.tasks, 1, 1
+    move.moved, move.short, move.failed, move.pending, move.result, move.total = 0, {}, {}, nil, nil, plan.total
     move.ticker = C_Timer.NewTicker(0.15, MoveStep)
     if self.UpdateBuyBar then self:UpdateBuyBar() end
     return true
