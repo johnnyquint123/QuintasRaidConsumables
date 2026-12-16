@@ -1299,6 +1299,10 @@ function QPP:IsBankOpen() return bankOpen end
 -- at a time: the next waits until the game has finished the last one.
 ---------------------------------------------------------------------------
 local move = { active = false }
+-- Surplus taken out of the bank during this bank visit, per item: those are over your raid's
+-- need, so they don't count towards it (otherwise every press of Take surplus would find the
+-- same surplus again, and Take for raid would leave the raid short)
+local surplusOut = {}
 QPP.bankMove = move
 
 -- Forever's bank: the base bank and each bank bag are "character bank tabs";
@@ -1600,14 +1604,17 @@ function QPP:PlanBankMove(direction, all)
     for _, e in ipairs(self:GetConsumables()) do
         local inBags = bagIndex[e.id] and bagIndex[e.id].count or 0
         local inBank = bankIndex[e.id] and bankIndex[e.id].count or 0
-        local amount
+        local amount, why
         if direction == "out" and all and all ~= "extra" then
             amount = inBank
         elseif direction == "out" then
             local charges = self:ConsumableCharges(e.id)
             local inMail = (MailDB()[e.id] or 0) * charges   -- on its way to your bags
-            local missing = math.max(0, self:ConsumableWant(e) - (charges > 1 and ItemCount(e.id, false, true) or inBags) - inMail)
+            local haveBags = (charges > 1 and ItemCount(e.id, false, true) or inBags) - (surplusOut[e.id] or 0) * charges
+            local want = self:ConsumableWant(e)
+            local missing = math.max(0, want - math.max(0, haveBags) - inMail)
             local forRaid = math.min(inBank, math.ceil(missing / charges))
+            why = ("want %d, bags %d, bank %d, mail %d, surplus out %d"):format(want, haveBags, inBank, inMail, surplusOut[e.id] or 0)
             if all == "extra" then
                 amount = e.skip and 0 or inBank - forRaid   -- only what's over the raid's need
             else
@@ -1630,7 +1637,7 @@ function QPP:PlanBankMove(direction, all)
                 plan.slotsShort = plan.slotsShort + (slots - use)
                 plan.shortNames[#plan.shortNames + 1] = ("%d x %s"):format(amount - fit, (self:ConsumableInfo(e.id)))
             end
-            plan.tasks[#plan.tasks + 1] = { id = e.id, amount = amount, moved = 0 }
+            plan.tasks[#plan.tasks + 1] = { id = e.id, amount = amount, moved = 0, why = why }
             plan.total = plan.total + amount
         end
     end
@@ -1661,6 +1668,13 @@ end
 local function FinishMove(text)
     if move.ticker then move.ticker:Cancel() end
     move.active, move.ticker, move.pending = false, nil, nil
+    for _, t in ipairs(move.tasks or {}) do
+        if move.kind == "extra" and t.moved > 0 then surplusOut[t.id] = (surplusOut[t.id] or 0) + t.moved end
+        QPP:Trace("bank %s %s: %s x%d, moved %d (%s)", tostring(move.direction), tostring(move.kind),
+            (QPP:ConsumableInfo(t.id)) or tostring(t.id), t.amount, t.moved, t.why or "-")
+    end
+    if move.direction == "in" then surplusOut = {} end   -- all back in the bank
+    QPP:Trace("bank move done: %s", tostring(text):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
     pcall(ReportMove)
     move.result = text
     QPP:RefreshConsumables()
@@ -1828,6 +1842,7 @@ function QPP:StartBankMove(direction, all)
     local to = direction == "out" and PlayerBags() or BankBags()
     for _, t in ipairs(plan.tasks) do t.base = CountIn(to, t.id) end
     move.active, move.direction, move.tasks, move.index, move.pass = true, direction, plan.tasks, 1, 1
+    move.kind = all == "extra" and "extra" or (all and "all" or "raid")
     move.moved, move.short, move.failed, move.pending, move.result, move.total = 0, {}, {}, nil, nil, plan.total
     move.ticker = C_Timer.NewTicker(0.15, MoveStep)
     if self.UpdateBuyBar then self:UpdateBuyBar() end
@@ -1983,6 +1998,7 @@ events:SetScript("OnEvent", function(_, event, unit)
     elseif event == "BANKFRAME_OPENED" then
         mailOpen = false   -- one of these at a time: the mailbox is closed now
         bankOpen = true
+        surplusOut = {}
         SnapshotBank()
         if QPP:ConsOption("openAtBank") and QPP.ShowConsumablesWindow then QPP:ShowConsumablesWindow("bank") end
     elseif event == "BANKFRAME_CLOSED" then
