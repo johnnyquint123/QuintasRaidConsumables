@@ -21,7 +21,8 @@ local SIZE, HEAD_H, PAD = 36, 14, 4
 local DEFAULTS = { perRow = 10, rows = 0, spacing = 4, scale = 1, alpha = 1, title = true,
                    background = true, growUp = false, locked = true,
                    hideBuffed = true, showAt = 3, groupRows = true,
-                   font = "default", outline = "OUTLINE", timerSize = 14, countSize = 12 }
+                   font = "default", outline = "OUTLINE", timerSize = 14, countSize = 12,
+                   border = 2 }
 local WARN = 5 * 60                      -- seconds left that count as "refresh soon"
 local MAIN_HAND, OFF_HAND = 16, 17
 
@@ -296,6 +297,19 @@ local function SetFont(fs, object, size, flags)
     if not ok or result == false then fs:SetFontObject(object) end
 end
 
+-- The border's thickness (setting, 1-4): the icon fills what's inside it
+local function ApplyBorder(b)
+    local w = math.max(1, math.min(4, Opt("border") or 2))
+    if b.borderWidth == w then return end
+    b.borderWidth = w
+    for i, t in ipairs(b.border) do
+        if i <= 2 then t:SetHeight(w) else t:SetWidth(w) end   -- top and bottom, then left and right
+    end
+    b.art:ClearAllPoints()
+    b.art:SetPoint("TOPLEFT", w, -w)
+    b.art:SetPoint("BOTTOMRIGHT", -w, w)
+end
+
 local function ApplyFonts(b)
     local outline = Opt("outline")
     SetFont(b.time, NumberFontNormal, Opt("timerSize"), outline)
@@ -380,6 +394,32 @@ local function ShowTooltip(b)
     GameTooltip:Show()
 end
 
+-- Pressing a button: its icon squeezes in a little and springs back inside the border (the
+-- border and the background stay still, so its thin lines stay sharp). What moves is a plain
+-- frame holding the icon; the secure button that does the click stays put, so this works in
+-- combat too.
+local function PressAnimation(art)
+    if not art.CreateAnimationGroup then return end
+    local ag = art:CreateAnimationGroup()
+    local function step(order, from, to, dur, smooth)
+        local a = ag:CreateAnimation("Scale")
+        a:SetOrder(order)
+        a:SetDuration(dur)
+        a:SetOrigin("CENTER", 0, 0)
+        if a.SetScaleFrom and a.SetScaleTo then
+            a:SetScaleFrom(from, from)
+            a:SetScaleTo(to, to)
+        else
+            a:SetScale(to / from, to / from)   -- older API: relative to the step before
+        end
+        if a.SetSmoothing then a:SetSmoothing(smooth) end
+    end
+    step(1, 1, 0.82, 0.06, "OUT")     -- squeeze
+    step(2, 0.82, 1.04, 0.09, "OUT")  -- spring past (hidden under the border)
+    step(3, 1.04, 1, 0.07, "IN_OUT")  -- settle
+    return ag
+end
+
 local function MakeButton(i)
     local b = CreateFrame("Button", nil, bar, "SecureActionButtonTemplate")
     b:SetSize(SIZE, SIZE)
@@ -387,32 +427,43 @@ local function MakeButton(i)
     local bg = b:CreateTexture(nil, "BACKGROUND")
     bg:SetAllPoints()
     bg:SetColorTexture(0, 0, 0, 0.6)
-    b.icon = b:CreateTexture(nil, "ARTWORK")
-    b.icon:SetPoint("TOPLEFT", 2, -2)
-    b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+    -- the icon and its timer swipe: what the press animation moves
+    local art = CreateFrame("Frame", nil, b)
+    art:SetPoint("TOPLEFT", 2, -2)
+    art:SetPoint("BOTTOMRIGHT", -2, 2)
+    b.art = art
+    b.icon = art:CreateTexture(nil, "ARTWORK")
+    b.icon:SetAllPoints()
     b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    b.cooldown = CreateFrame("Cooldown", nil, art, "CooldownFrameTemplate")
+    b.cooldown:SetAllPoints()
+    b.cooldown:SetReverse(true)
+    if b.cooldown.SetHideCountdownNumbers then b.cooldown:SetHideCountdownNumbers(true) end
+    if b.cooldown.SetDrawEdge then b.cooldown:SetDrawEdge(false) end
+    -- the border stays still, over the icon
+    local edge = CreateFrame("Frame", nil, b)
+    edge:SetAllPoints()
+    edge:SetFrameLevel(b.cooldown:GetFrameLevel() + 1)
     b.border = {}
     for _, side in ipairs({ { "TOPLEFT", "TOPRIGHT", nil, 2 }, { "BOTTOMLEFT", "BOTTOMRIGHT", nil, 2 },
                             { "TOPLEFT", "BOTTOMLEFT", 2, nil }, { "TOPRIGHT", "BOTTOMRIGHT", 2, nil } }) do
-        local t = b:CreateTexture(nil, "OVERLAY")
+        local t = edge:CreateTexture(nil, "OVERLAY")
         t:SetPoint(side[1])
         t:SetPoint(side[2])
         if side[3] then t:SetWidth(side[3]) else t:SetHeight(side[4]) end
         b.border[#b.border + 1] = t
     end
-    b.cooldown = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
-    b.cooldown:SetPoint("TOPLEFT", 2, -2)
-    b.cooldown:SetPoint("BOTTOMRIGHT", -2, 2)
-    b.cooldown:SetReverse(true)
-    if b.cooldown.SetHideCountdownNumbers then b.cooldown:SetHideCountdownNumbers(true) end
-    if b.cooldown.SetDrawEdge then b.cooldown:SetDrawEdge(false) end
     local textHolder = CreateFrame("Frame", nil, b)
     textHolder:SetAllPoints()
-    textHolder:SetFrameLevel(b.cooldown:GetFrameLevel() + 2)
+    textHolder:SetFrameLevel(edge:GetFrameLevel() + 1)
     b.time = textHolder:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
     b.time:SetPoint("CENTER", 0, 0)
     b.count = textHolder:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
     b.count:SetPoint("BOTTOMRIGHT", -2, 2)
+    b.press = PressAnimation(art)
+    b:HookScript("OnMouseDown", function(self)
+        if self.press then self.press:Stop(); self.press:Play() end
+    end)
     b:HookScript("OnEnter", ShowTooltip)
     b:HookScript("OnLeave", function() GameTooltip:Hide() end)
     -- note which hand a weapon buff went on (the click itself is the game's)
@@ -664,6 +715,7 @@ local function Build()
         end
         b.overflow = false
         ApplyFonts(b)
+        ApplyBorder(b)
         UpdateButton(b)   -- also hides it if its buff is up
     end
     for i = #items + 1, #buttons do

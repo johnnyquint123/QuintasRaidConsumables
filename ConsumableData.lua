@@ -38,6 +38,12 @@ QPP.consumablePresets = {
         { 13511, "Flask of Distilled Wisdom", 2, 120 },
         { 13512, "Flask of Supreme Power", 2, 120 },
         { 13513, "Flask of Chromatic Resistance", 1, 120 },
+        -- Forever's own (16 Dec 2026): 60 Stamina, plus a bonus in Mount Hyjal, Hyjal Summit
+        -- and the Barrow Deeps
+        { 274273, "Flask of Natural Accuracy", 2, 120 },
+        { 274274, "Flask of Natural Aggression", 2, 120 },
+        { 274275, "Flask of Natural Precision", 2, 120 },
+        { 274276, "Flask of Natural Swiftness", 2, 120 },
     } },
     { category = "Elixirs", section = "elixirs", items = {
         { 13452,  "Elixir of the Mongoose", 4, 60 },
@@ -124,6 +130,7 @@ QPP.consumablePresets = {
         { 13724,  "Enriched Manna Biscuit", 20 },
     } },
     { category = "Weapon buffs", section = "weapon", items = {
+        { 18262, "Elemental Sharpening Stone", 10, 30 },
         { 12404, "Dense Sharpening Stone", 10, 30 },
         { 12643, "Dense Weightstone", 10, 30 },
         { 20750, "Wizard Oil", 3, 30 },
@@ -140,6 +147,22 @@ QPP.consumablePresets = {
         { 277487, "Scroll of Imbue Baleflame", 3, nil, "MAGE" },
         { 277496, "Scroll of Imbue Balefrost", 3, nil, "MAGE" },
         { 277489, "Scroll of Imbue Spark", 3, nil, "MAGE" },
+    } },
+    -- the jujus: soulbound quest rewards (QPP.questMats below), so they're never bought. Ticking
+    -- one brings its mats along, and each shows the mats one turn-in takes under it. Their
+    -- durations come from the game (the item's description, or measured when you use one).
+    { category = "Jujus", section = "jujus", items = {
+        { 8410,  "R.O.I.D.S.", 3 },
+        { 8411,  "Lung Juice Cocktail", 3 },
+        { 8412,  "Ground Scorpok Assay", 3 },
+        { 8423,  "Cerebral Cortex Compound", 3 },
+        { 8424,  "Gizzard Gum", 3 },
+        { 12451, "Juju Power", 3 },
+        { 12460, "Juju Might", 3 },
+        { 12458, "Juju Guile", 3 },
+        { 12459, "Juju Flurry", 3 },
+        { 12455, "Juju Ember", 3 },
+        { 12457, "Juju Chill", 3 },
     } },
     -- the mats for the juju quests (Blasted Lands and Winterspring); the jujus themselves are
     -- soulbound quest rewards, so it's the mats you farm or buy. Amounts: 3 turn-ins' worth.
@@ -388,6 +411,7 @@ QPP.recipes = {
     [10646] = { 1, { 4338, 1 }, { 10505, 3 }, { 10560, 1 }, spell = 12760 },   -- Goblin Sapper Charge
     [12217] = { 1, { 12037, 1 }, { 4402, 1 }, { 2692, 1 }, spell = 15906 },   -- Dragonbreath Chili
     [12404] = { 1, { 12365, 1 }, spell = 16641 },   -- Dense Sharpening Stone
+    [18262] = { 1, { 7076, 2 }, { 12365, 3 }, spell = 22757 },   -- Elemental Sharpening Stone (16 Dec 2026, Classic's recipe)
     [12643] = { 1, { 12365, 1 }, spell = 16640 },   -- Dense Weightstone
     [13442] = { 1, { 8846, 2 }, { 8925, 1 }, spell = 17552 },   -- Mighty Rage Potion
     [13444] = { 1, { 13463, 2 }, { 13467, 1 }, { 8925, 1 }, spell = 17580 },   -- Major Mana Potion

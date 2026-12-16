@@ -616,6 +616,37 @@ local function MatsTooltip(owner, id)
     GameTooltip:Show()
 end
 
+-- The mats line under a juju: what one turn-in takes, where, and what it costs at the auction
+-- house (Price: one juju's worth; Cost: for the ones still missing). The mats are on your list
+-- with their own rows, so there's no Buy mats here.
+local function QuestCost(quest, turnIns)
+    local total, unpriced = 0, 0
+    for _, m in ipairs(quest.mats) do
+        local price = QPP:ConsumablePrice(m[1])
+        if price then total = total + price * m[2] * turnIns else unpriced = unpriced + 1 end
+    end
+    return total, unpriced
+end
+
+local function QuestTooltip(owner, id)
+    local quest = id and QPP.questMats and QPP.questMats[id]
+    if not quest then return end
+    GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
+    GameTooltip:SetText(("Getting %s"):format((QPP:ConsumableInfo(id))))
+    GameTooltip:AddLine(("From %s. One turn-in gives %d and takes:"):format(quest.from, quest.gives), 1, 1, 1, true)
+    for _, m in ipairs(quest.mats) do
+        local price = QPP:ConsumablePrice(m[1])
+        GameTooltip:AddDoubleLine(("%d %s"):format(m[2], (QPP:ConsumableInfo(m[1]))),
+            price and (Money(m[2] * price) .. "  |cff888888(" .. Money(price) .. " each)|r") or "no price",
+            1, 1, 1, 1, 1, 1)
+    end
+    local cost, unpriced = QuestCost(quest, 1)
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddDoubleLine("Mats for one turn-in", Money(cost) .. (unpriced > 0 and " |cff888888+ unpriced|r" or ""),
+        1, 0.82, 0, 1, 1, 1)
+    GameTooltip:Show()
+end
+
 local function MatRow(i)
     local row = matRows[i]
     if row then return row end
@@ -651,7 +682,9 @@ local function MatRow(i)
     row.buyMats:SetScript("OnEnter", function(self) MatsTooltip(self, row.itemID) end)
     row.buyMats:SetScript("OnLeave", function() GameTooltip:Hide() end)
     row.buyMats:Hide()
-    row:SetScript("OnEnter", function(self) MatsTooltip(self, self.itemID) end)
+    row:SetScript("OnEnter", function(self)
+        if self.quest then QuestTooltip(self, self.itemID) else MatsTooltip(self, self.itemID) end
+    end)
     row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     matRows[i] = row
@@ -681,8 +714,28 @@ local function FillMatRow(row, d, stripe)
     row.text:SetAlpha(dim); row.price:SetAlpha(dim); row.cost:SetAlpha(dim)
 end
 
+local function FillQuestRow(row, d, stripe)
+    local quest = d.quest
+    row.itemID, row.needCount, row.skipped, row.quest = d.id, 0, d.skip, true
+    row.stripe:SetShown(stripe)
+    local parts = {}
+    for _, m in ipairs(quest.mats) do parts[#parts + 1] = ("%d %s"):format(m[2], (QPP:ConsumableInfo(m[1]))) end
+    row.text:SetText(("Turn in%s: %s"):format(quest.gives > 1 and (" (gives %d)"):format(quest.gives) or "",
+        table.concat(parts, ", ")))
+    local perTurnIn, unpriced = QuestCost(quest, 1)
+    local priced = unpriced < #quest.mats
+    row.price:SetText(priced and Money(perTurnIn / quest.gives) or "")
+    local missing = (d.need or 0) > 0 and not d.skip and d.need or 0
+    local turnIns = math.ceil(missing / quest.gives)
+    row.cost:SetText(turnIns > 0 and priced and Money(QuestCost(quest, turnIns)) or "")
+    row.buyMats:Hide()
+    local dim = d.skip and 0.4 or 1
+    row.text:SetAlpha(dim); row.price:SetAlpha(dim); row.cost:SetAlpha(dim)
+end
+
 local function RefreshRowMats(row)
     local b = row.buyMats
+    if row.quest then b:Hide(); return end   -- a juju's turn-in line
     if not row.itemID or not row:IsShown() or not QPP:CanBuyHere() or not QPP:CanCraft(row.itemID) then
         b:Hide()
         return
@@ -914,9 +967,20 @@ function QPP:UpdateConsumablesWindow()
                         mr:ClearAllPoints()
                         mr:SetPoint("TOPLEFT", listChild, "TOPLEFT", 0, -y)
                         mr:SetPoint("RIGHT", listChild, "RIGHT", 0, 0)
+                        mr.quest = nil
                         FillMatRow(mr, d, pos % 2 == 0)
                         mr:Show()
                         RefreshRowMats(mr)
+                        y = y + MAT_H
+                    elseif d.quest then
+                        -- a juju: the mats one turn-in takes
+                        nMat = nMat + 1
+                        local mr = MatRow(nMat)
+                        mr:ClearAllPoints()
+                        mr:SetPoint("TOPLEFT", listChild, "TOPLEFT", 0, -y)
+                        mr:SetPoint("RIGHT", listChild, "RIGHT", 0, 0)
+                        FillQuestRow(mr, d, pos % 2 == 0)
+                        mr:Show()
                         y = y + MAT_H
                     end
                 end
@@ -925,7 +989,7 @@ function QPP:UpdateConsumablesWindow()
         end
     end
     for i = nItem + 1, #itemRows do itemRows[i]:Hide(); itemRows[i].itemID = nil end
-    for i = nMat + 1, #matRows do matRows[i]:Hide(); matRows[i].itemID = nil end
+    for i = nMat + 1, #matRows do matRows[i]:Hide(); matRows[i].itemID = nil; matRows[i].quest = nil end
     for i = nHeader + 1, #headerRows do headerRows[i]:Hide() end
     listChild:SetHeight(math.max(1, y))
 
@@ -1904,7 +1968,7 @@ local function BuildBarOptions()
     scroll:SetPoint("TOPLEFT", 0, -4)
     scroll:SetPoint("BOTTOMRIGHT", -28, 4)
     local content = CreateFrame("Frame", nil, scroll)
-    content:SetSize(600, 740)
+    content:SetSize(600, 800)
     scroll:SetScrollChild(content)
     scroll:SetScript("OnSizeChanged", function(self, w) if w and w > 0 then content:SetWidth(w) end end)
 
@@ -2016,8 +2080,12 @@ local function BuildBarOptions()
         function(v) QPP:SetBuffBarOption("alpha", v / 100) end,
         function(v) return v .. "%" end)
     alpha:SetPoint("TOPLEFT", scale, "BOTTOMLEFT", 0, -6)
+    local border = UI.Slider(content, "Border thickness", 1, 4, 1,
+        function() return QPP:BuffBarOption("border") end, Set("border"),
+        function(v) return v == 1 and "Thin" or v == 4 and "Thick" or tostring(v) end)
+    border:SetPoint("TOPLEFT", alpha, "BOTTOMLEFT", 0, -6)
     fitText = content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    fitText:SetPoint("TOPLEFT", alpha, "BOTTOMLEFT", 0, -6)
+    fitText:SetPoint("TOPLEFT", border, "BOTTOMLEFT", 0, -6)
     fitText:SetWidth(250)
     fitText:SetJustifyH("LEFT")
     UI.Section(content, layout, fitText)
