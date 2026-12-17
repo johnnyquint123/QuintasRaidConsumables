@@ -74,20 +74,38 @@ local function Check(parent, label, get, set, width)
     return cb
 end
 
--- A slider with its label above; the mouse wheel steps it too. format(value) gives the text
+-- Small - and + buttons at the ends of a slider: one step down or up each click
+local function Steppers(holder, s, minV, maxV, step, get)
+    local function Make(label, dir)
+        local b = CreateFrame("Button", nil, holder, "UIPanelButtonTemplate")
+        b:SetSize(20, 18)
+        b:SetText(label)
+        b:SetScript("OnClick", function()
+            local v = s.last or get()
+            s:SetValue(math.max(minV, math.min(maxV, v + dir * step)))
+        end)
+        return b
+    end
+    local minus, plus = Make("-", -1), Make("+", 1)
+    minus:SetPoint("RIGHT", s, "LEFT", -2, 0)
+    plus:SetPoint("LEFT", s, "RIGHT", 2, 0)
+    holder.minus, holder.plus = minus, plus
+end
+
+-- A slider with its label above, - and + buttons at its ends; the mouse wheel steps it too. format(value) gives the text
 -- shown (default: the number). Classic look: the old slider bar, the value in gold on the
--- right of the label, the ends under the bar. EllesmereUI's look: a thin bar in its accent colour.
+-- right of the label, the ends under the bar. EllesmereUI's look: a thin grey bar.
 local function Slider(parent, label, minV, maxV, step, get, set, format)
     local holder = CreateFrame("Frame", nil, parent)
     local text = holder:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    local s, fill, value
+    local s, value
     if QPP.ClassicActive and QPP:ClassicActive() and QPP.Classic then
         holder:SetSize(250, 48)
         text:SetPoint("TOPLEFT", 0, 0)
         value = holder:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
         value:SetPoint("TOPRIGHT", 0, 0)
-        s = QPP.Classic.NewSlider(holder, 250)
-        s:SetPoint("TOPLEFT", 0, -18)
+        s = QPP.Classic.NewSlider(holder, 206)
+        s:SetPoint("TOPLEFT", 22, -18)
         local low = holder:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
         low:SetPoint("TOPLEFT", s, "BOTTOMLEFT", 2, -1)
         low:SetText(format and format(minV) or tostring(minV))
@@ -100,25 +118,20 @@ local function Slider(parent, label, minV, maxV, step, get, set, format)
         s = CreateFrame("Slider", nil, holder)
         s:SetOrientation("HORIZONTAL")
         s:SetSize(200, 16)
-        s:SetPoint("TOPLEFT", text, "BOTTOMLEFT", 0, -6)
+        s:SetPoint("TOPLEFT", text, "BOTTOMLEFT", 22, -6)
         local track = s:CreateTexture(nil, "BACKGROUND")
         track:SetPoint("LEFT")
         track:SetPoint("RIGHT")
         track:SetHeight(4)
         track:SetColorTexture(0.25, 0.25, 0.25, 0.9)
-        fill = s:CreateTexture(nil, "BORDER")
-        fill:SetPoint("LEFT")
-        fill:SetHeight(4)
-        local function Paint() local r, g, b = QPP:Accent(); fill:SetColorTexture(r, g, b, 0.9) end
-        Paint()
-        if QPP.WhenSkinned then QPP:WhenSkinned(Paint) end
         s:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
         local thumb = s:GetThumbTexture()
         if thumb then thumb:SetSize(32, 32) end
         value = holder:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-        value:SetPoint("LEFT", s, "RIGHT", 10, 0)
+        value:SetPoint("LEFT", s, "RIGHT", 32, 0)
     end
     text:SetText(label)
+    Steppers(holder, s, minV, maxV, step, get)
     s:SetMinMaxValues(minV, maxV)
     s:SetValueStep(step)
     if s.SetObeyStepOnDrag then s:SetObeyStepOnDrag(true) end
@@ -126,7 +139,6 @@ local function Slider(parent, label, minV, maxV, step, get, set, format)
     s:EnableMouseWheel(true)
     local function Show(v)
         value:SetText(format and format(v) or tostring(v))
-        if fill then fill:SetWidth(math.max(1, (v - minV) / (maxV - minV) * s:GetWidth())) end
     end
     s:SetScript("OnValueChanged", function(self, v)
         v = math.floor((v - minV) / step + 0.5) * step + minV
@@ -139,13 +151,27 @@ local function Slider(parent, label, minV, maxV, step, get, set, format)
     s:SetScript("OnMouseWheel", function(self, delta)
         self:SetValue(math.max(minV, math.min(maxV, (self.last or get()) + delta * step)))
     end)
-    refreshers[#refreshers + 1] = function()
+    local function Refresh()
         local v = get()
         s.refreshing, s.last = true, v
         s:SetValue(v)
         s.refreshing = false
         Show(v)
     end
+    refreshers[#refreshers + 1] = Refresh
+    -- A value set while the page was hidden can leave the handle drawn at the start of the bar
+    -- until the value changes. So each time the slider comes on screen, once it has its size,
+    -- it moves off its value and back (without saving anything) and shows the value again.
+    s:HookScript("OnShow", function(self)
+        C_Timer.After(0, function()
+            if not self:IsVisible() then return end
+            local v = get()
+            self.refreshing = true
+            self:SetValue(v == minV and maxV or minV)
+            self.refreshing = false
+            Refresh()
+        end)
+    end)
     holder.slider = s
     return holder
 end

@@ -997,6 +997,108 @@ end
 
 local function GourmandScale(rank) return 1 + (rank or 0) / 3 end
 
+-- Looking for Gourmand on the character by itself, at login (no food needed): the spell by
+-- name, then the spellbook, then your buffs. The rank comes from the spell's text (33/67/100%)
+-- or its "Rank N". What was tried and found goes in the saved settings (legacyProbe), so a
+-- client where none of these work can be sorted out later. Nothing found: the rank stays as it
+-- was (it's still learned from your food buff, or set in the settings).
+local GOURMAND = "Gourmand"
+
+local function RankFromSpell(spellID)
+    if not spellID then return nil end
+    local text = C_Spell and C_Spell.GetSpellDescription and C_Spell.GetSpellDescription(spellID)
+    if Readable(text) and type(text) == "string" then
+        local pct = tonumber(text:match("(%d+)%%"))
+        if pct then
+            local r = math.floor(pct / (100 / 3) + 0.5)
+            if r >= 1 and r <= 3 then return r, "text " .. pct .. "%" end
+        end
+    end
+    local sub = C_Spell and C_Spell.GetSpellSubtext and C_Spell.GetSpellSubtext(spellID)
+    if Readable(sub) and type(sub) == "string" then
+        local r = tonumber(sub:match("(%d+)"))
+        if r and r >= 1 and r <= 3 then return r, "subtext " .. sub end
+    end
+    return nil
+end
+
+function QPP:ScanGourmand()
+    local probe = { when = date("%Y-%m-%d %H:%M"), tried = {} }
+    local function Note(fmt, ...) probe.tried[#probe.tried + 1] = select("#", ...) > 0 and fmt:format(...) or fmt end
+    local spellID, rank, how
+
+    -- 1) the spell by its name (only answers for spells the character has)
+    if C_Spell and C_Spell.GetSpellInfo then
+        local ok, info = pcall(C_Spell.GetSpellInfo, GOURMAND)
+        if ok and type(info) == "table" and Readable(info.spellID) then spellID = info.spellID end
+        Note("by name: %s", tostring(spellID))
+    end
+    -- 2) the spellbook, every line (passives included)
+    if not spellID and C_SpellBook and C_SpellBook.GetNumSpellBookSkillLines and C_SpellBook.GetSpellBookItemName then
+        local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or 0
+        local lines = C_SpellBook.GetNumSpellBookSkillLines() or 0
+        for l = 1, lines do
+            local info = C_SpellBook.GetSpellBookSkillLineInfo and C_SpellBook.GetSpellBookSkillLineInfo(l)
+            local first, count = info and info.itemIndexOffset or 0, info and info.numSpellBookItems or 0
+            for i = first + 1, first + count do
+                local name = C_SpellBook.GetSpellBookItemName(i, bank)
+                if Readable(name) and name == GOURMAND then
+                    local item = C_SpellBook.GetSpellBookItemInfo and C_SpellBook.GetSpellBookItemInfo(i, bank)
+                    spellID = item and (item.spellID or item.actionID)
+                    break
+                end
+            end
+            if spellID then break end
+        end
+        Note("spellbook (%d lines): %s", lines, tostring(spellID))
+    end
+    if spellID then rank, how = RankFromSpell(spellID) end
+    -- 3) your buffs: a passive Gourmand aura
+    if not rank and C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+        for i = 1, 80 do
+            local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+            if not ok or not aura then break end
+            if Readable(aura.name) and aura.name == GOURMAND then
+                spellID = Readable(aura.spellId) and aura.spellId or spellID
+                rank, how = RankFromSpell(spellID)
+                if not rank and Readable(aura.applications) and aura.applications >= 1 and aura.applications <= 3 then
+                    rank, how = aura.applications, "aura stacks"
+                end
+                break
+            end
+        end
+        Note("buffs: %s", tostring(rank))
+    end
+    -- what the client offers for the legacy system, for later
+    local apis = self.legacyApis
+    if not apis then
+    apis = {}
+    for name, t in pairs(_G) do
+        if type(name) == "string" and name:find("^C_") and name:lower():find("legacy") and type(t) == "table" then
+            local keys = {}
+            for k in pairs(t) do keys[#keys + 1] = tostring(k) end
+            table.sort(keys)
+            apis[name] = table.concat(keys, ", ")
+        end
+    end
+    self.legacyApis = apis   -- once a session: walking every global takes a moment
+    end
+    probe.apis, probe.spellID, probe.rank, probe.how = apis, spellID, rank, how
+    self.db.legacyProbe = probe
+
+    local said = rank and ("gourmand scan: rank %d (spell %s, %s)"):format(rank, tostring(spellID), tostring(how))
+        or ("gourmand scan: not found (%s)"):format(table.concat(probe.tried, "; "))
+    if said ~= self.lastGourmandScan then self:Trace("%s", said); self.lastGourmandScan = said end
+    if not rank then return nil end
+    local c = self:ConsDB()
+    if c.gourmand ~= rank then
+        c.gourmand = rank
+        self:Print(("Gourmand rank %d found on this character: food counts as lasting %d%% longer."):format(rank, ({ 33, 67, 100 })[rank]))
+        self:RefreshConsumables()
+    end
+    return rank
+end
+
 -- Food that Gourmand lengthens: food you eat for a Well Fed buff (the list's Well Fed foods,
 -- or a Food & Drink item you added whose description says you become well fed). Not rums,
 -- Dragonbreath Chili or other drinks and snacks with their own buff.
@@ -1986,6 +2088,8 @@ events:SetScript("OnEvent", function(_, event, unit)
             reagentsQueued = false
             local ok, err = pcall(QPP.OfferClassReagents, QPP)
             if not ok then QPP.reagentError = tostring(err) end
+            local okG, errG = pcall(QPP.ScanGourmand, QPP)
+            if not okG then QPP:Trace("gourmand scan failed: %s", tostring(errG)) end
             pcall(QPP.PreloadEngineering, QPP)
         end)
         return

@@ -1328,7 +1328,7 @@ local function Build()
     buffButton:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:SetText("Buff bar")
-        GameTooltip:AddLine("A button for each item on your list with a lasting buff: click to use it, "
+        GameTooltip:AddLine("A button for each ticked item on your list: click to use it, "
             .. "and see how long each buff has left so you know when to refresh it.", 1, 1, 1, true)
         GameTooltip:AddLine(QPP:BuffBarShown() and "Click to hide it." or "Click to show it.", 0.4, 0.8, 1)
         GameTooltip:AddLine("Right-click: its settings (rows, size, moving it).", 0.4, 0.8, 1)
@@ -1395,13 +1395,18 @@ local function Build()
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
             GameTooltip:SetText(tipTitle)
             GameTooltip:AddLine(tip, 1, 1, 1, true)
-            if self.count then GameTooltip:AddLine(("%d item(s) to move."):format(self.count), 1, 0.82, 0) end
+            if self.needsRaidTime then
+                GameTooltip:AddLine("Turn on Raid time to use this.", 1, 0.3, 0.3, true)
+            elseif self.count then
+                GameTooltip:AddLine(("%d item(s) to move."):format(self.count), 1, 0.82, 0)
+            end
             if self.short and self.short > 0 then
                 GameTooltip:AddLine(("Not enough room: %d slot(s) short, so some stay where they are."):format(self.short), 1, 0.3, 0.3, true)
             end
             GameTooltip:Show()
         end)
         b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        if b.SetMotionScriptsWhileDisabled then b:SetMotionScriptsWhileDisabled(true) end   -- tooltip says why
         b:Hide()
         return b
     end
@@ -1456,8 +1461,12 @@ local function UpdateBankBar()
     end
     local out, outAll, back = QPP:PlanBankMove("out"), QPP:PlanBankMove("out", true), QPP:PlanBankMove("in")
     local outExtra = QPP:PlanBankMove("out", "extra")
-    buyBar.take:SetEnabled(out.total > 0)
-    buyBar.takeExtra:SetEnabled(outExtra.total > 0)
+    -- Take for raid and Take surplus work from your raid time: greyed out while Raid time is off
+    local raidTime = QPP:UsesRaidTime()
+    buyBar.take.needsRaidTime = not raidTime
+    buyBar.take:SetEnabled(raidTime and out.total > 0)
+    buyBar.takeExtra.needsRaidTime = not raidTime
+    buyBar.takeExtra:SetEnabled(raidTime and outExtra.total > 0)
     buyBar.takeAll:SetEnabled(outAll.total > 0)
     buyBar.put:SetEnabled(back.total > 0)
     buyBar.take.short, buyBar.takeAll.short, buyBar.put.short = out.slotsShort, outAll.slotsShort, back.slotsShort
@@ -1979,7 +1988,7 @@ local function BuildBarOptions()
     sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
     sub:SetWidth(540)
     sub:SetJustifyH("LEFT")
-    sub:SetText("A button for each item on your list with a lasting buff. The bar shows while this page is open, with every button, so you can see your changes.")
+    sub:SetText("A button for each ticked item on your list. The bar shows while this page is open, with every button, so you can see your changes.")
 
     -- left column: showing and moving it, what hides, the look
     local barHead = UI.Header(content, "Buff bar")
@@ -2036,8 +2045,20 @@ local function BuildBarOptions()
         function() return QPP:BuffBarOption("growUp") end,
         function(on) QPP:SetBuffBarOption("growUp", on) end, WRAP)
     growUp:SetPoint("TOPLEFT", background, "BOTTOMLEFT", 0, 0)
+    local strataLabel = content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    strataLabel:SetPoint("TOPLEFT", growUp, "BOTTOMLEFT", 4, -8)
+    strataLabel:SetText("Layer (above or below other windows)")
+    local strataDrop = CreateFrame("DropdownButton", nil, content, "WowStyle1DropdownTemplate")
+    strataDrop:SetWidth(200)
+    strataDrop:SetPoint("TOPLEFT", strataLabel, "BOTTOMLEFT", 0, -4)
+    strataDrop:SetupMenu(function(_, root)
+        for _, st in ipairs(QPP.STRATAS) do
+            root:CreateRadio(st[2], function() return QPP:BuffBarStrata() == st[1] end,
+                function() QPP:SetBuffBarOption("strata", st[1]) end)
+        end
+    end)
     local hint = content:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-    hint:SetPoint("TOPLEFT", growUp, "BOTTOMLEFT", 4, -6)
+    hint:SetPoint("TOPLEFT", strataDrop, "BOTTOMLEFT", 0, -8)
     hint:SetWidth(250)
     hint:SetJustifyH("LEFT")
     hint:SetText("Without the title bar: /qrc unlock moves it, /qrc buffs hides it, /qrc buffs settings opens this page.")
@@ -2070,22 +2091,22 @@ local function BuildBarOptions()
     local spacing = UI.Slider(content, "Space between buttons", 0, 20, 1,
         function() return QPP:BuffBarOption("spacing") end, Set("spacing"))
     spacing:SetPoint("TOPLEFT", rows, "BOTTOMLEFT", 0, -6)
-    local scale = UI.Slider(content, "Size", 50, 200, 5,
+    local scale = UI.Slider(content, "Size", 50, 200, 1,
         function() return math.floor(QPP:BuffBarOption("scale") * 100 + 0.5) end,
         function(v) QPP:SetBuffBarOption("scale", v / 100) end,
         function(v) return v .. "%" end)
     scale:SetPoint("TOPLEFT", spacing, "BOTTOMLEFT", 0, -6)
-    local alpha = UI.Slider(content, "Opacity", 10, 100, 5,
+    local alpha = UI.Slider(content, "Opacity", 10, 100, 1,
         function() return math.floor(QPP:BuffBarOption("alpha") * 100 + 0.5) end,
         function(v) QPP:SetBuffBarOption("alpha", v / 100) end,
         function(v) return v .. "%" end)
     alpha:SetPoint("TOPLEFT", scale, "BOTTOMLEFT", 0, -6)
-    local border = UI.Slider(content, "Border thickness", 1, 4, 1,
-        function() return QPP:BuffBarOption("border") end, Set("border"),
-        function(v) return v == 1 and "Thin" or v == 4 and "Thick" or tostring(v) end)
-    border:SetPoint("TOPLEFT", alpha, "BOTTOMLEFT", 0, -6)
+    local zoom = UI.Slider(content, "Icon zoom", 0, 40, 1,
+        function() return QPP:BuffBarOption("iconZoom") end, Set("iconZoom"),
+        function(v) return v == 0 and "Normal" or (v .. "%") end)
+    zoom:SetPoint("TOPLEFT", alpha, "BOTTOMLEFT", 0, -6)
     fitText = content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    fitText:SetPoint("TOPLEFT", border, "BOTTOMLEFT", 0, -6)
+    fitText:SetPoint("TOPLEFT", zoom, "BOTTOMLEFT", 0, -6)
     fitText:SetWidth(250)
     fitText:SetJustifyH("LEFT")
     UI.Section(content, layout, fitText)
@@ -2137,6 +2158,7 @@ local function BuildBarOptions()
             Fit()
             fontDrop:GenerateMenu()
             outlineDrop:GenerateMenu()
+            strataDrop:GenerateMenu()
         end
     end
 
@@ -2145,6 +2167,7 @@ local function BuildBarOptions()
         Fit()
         fontDrop:GenerateMenu()
         outlineDrop:GenerateMenu()
+        strataDrop:GenerateMenu()
         QPP:SetBuffBarPreview(true)
     end)
     panel:SetScript("OnHide", function() QPP:SetBuffBarPreview(false) end)

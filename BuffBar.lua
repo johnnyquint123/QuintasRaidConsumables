@@ -1,10 +1,10 @@
 -- Quinta's Raid Consumables
 -- The buff bar (/qrc buffs, or the Buff bar button in the window): one button for each item on
--- your list that gives a lasting buff. Click a button to use the item (weapon buffs: left-click
+-- your list that's ticked (short buffs and potions too). Click a button to use the item (weapon buffs: left-click
 -- puts it on your main hand, right-click on your off hand). Each button shows how long its
 -- buff has left, so you can see what to refresh during the raid; the number in the corner is
--- how many you carry. Green border: the buff is on you (its timer turns gold under 5 minutes).
--- Yellow border: it isn't.
+-- how many you carry. The timer shows while the buff is on you (gold under 5 minutes). No
+-- borders: the icon fills the button, zoomed in as far as the Icon zoom setting says.
 --
 -- In combat the game hides most buff details from addons, so the bar keeps counting down from
 -- what it last saw, and notes when you use one of the items yourself. The buttons can't be
@@ -22,7 +22,7 @@ local DEFAULTS = { perRow = 10, rows = 0, spacing = 4, scale = 1, alpha = 1, tit
                    background = true, growUp = false, locked = true,
                    hideBuffed = true, showAt = 3, groupRows = true,
                    font = "default", outline = "OUTLINE", timerSize = 14, countSize = 12,
-                   border = 2 }
+                   iconZoom = 0, strata = "MEDIUM" }
 local WARN = 5 * 60                      -- seconds left that count as "refresh soon"
 local MAIN_HAND, OFF_HAND = 16, 17
 
@@ -80,17 +80,21 @@ local function EatsForBuff(id)
     return eatsForBuff[id]
 end
 
--- the items for the bar: your list's lasting buffs that are ticked (unticked ones aren't on
+-- the items for the bar: everything on your list that's ticked (unticked ones aren't on
 -- the bar), by category in the window's order (flasks,
 -- elixirs, potions, protection potions, food, weapon buffs, ...); in a category, the window's
 -- own order: yours when it's sorted "Your order", otherwise by name (the bar doesn't follow
 -- the number columns, or its buttons would keep moving)
+local HaveOrOn   -- set further down: do you carry it, or is its buff on you?
+
 local function BarItems()
     local list, order = {}, {}
     for i, sec in ipairs(QPP.consSections) do order[sec.key] = i end
     local byName = QPP:GetConsSort() ~= "manual"
     for i, e in ipairs(QPP:GetConsumables()) do
-        if not e.skip and QPP:ConsumableDuration(e.id) then
+        -- every ticked item you carry (short buffs and ones with no buff too), and ones whose
+        -- buff is still on you after you used the last one; not ones you don't have
+        if not e.skip and (not HaveOrOn or HaveOrOn(e)) then
             list[#list + 1] = { entry = e, pos = i, sec = order[QPP:ConsumableSection(e)] or 99,
                                 name = byName and strlower(QPP:ConsumableInfo(e.id) or "") or nil }
         end
@@ -160,6 +164,27 @@ local function WeaponEnchant(slot)
     if not (Readable(has) and Readable(exp)) then return nil end
     if not has then return 0 end
     return (exp or 0) / 1000, Readable(enchantID) and enchantID or nil
+end
+
+-- On the bar: you carry it, or its buff is still on you (so its timer still shows after you
+-- used your last one)
+HaveOrOn = function(e)
+    local charges = QPP:ConsumableCharges(e.id)
+    local count = C_Item and C_Item.GetItemCount and C_Item.GetItemCount(e.id, false, charges > 1) or 0
+    if count > 0 then return true end
+    local k = known[IsWeapon(e) and ("weapon" .. e.id) or e.id]
+    if k and k.expires and k.expires > GetTime() then return true end
+    if IsWeapon(e) then
+        local map = Opts().enchantItem
+        for _, slot in ipairs({ MAIN_HAND, OFF_HAND }) do
+            local left, enchantID = WeaponEnchant(slot)
+            if left and left > 0 and enchantID and map and map[enchantID] == e.id then return true end
+        end
+        return false
+    end
+    local spellID = ItemSpell(e.id)
+    local left = spellID and AuraBySpell(spellID)
+    return left ~= nil and left > 0
 end
 
 -- seconds left for a button (0 = off), total seconds (for the swipe), hand (weapons)
@@ -297,17 +322,14 @@ local function SetFont(fs, object, size, flags)
     if not ok or result == false then fs:SetFontObject(object) end
 end
 
--- The border's thickness (setting, 1-4): the icon fills what's inside it
-local function ApplyBorder(b)
-    local w = math.max(1, math.min(4, Opt("border") or 2))
-    if b.borderWidth == w then return end
-    b.borderWidth = w
-    for i, t in ipairs(b.border) do
-        if i <= 2 then t:SetHeight(w) else t:SetWidth(w) end   -- top and bottom, then left and right
-    end
-    b.art:ClearAllPoints()
-    b.art:SetPoint("TOPLEFT", w, -w)
-    b.art:SetPoint("BOTTOMRIGHT", -w, w)
+-- Icon zoom (setting, 0-40%): how much of the icon's edge is cut off. 0 cuts just the game's
+-- own frame line around item icons.
+local function ApplyZoom(b)
+    local z = math.max(0, math.min(40, tonumber(Opt("iconZoom")) or 0))
+    if b.zoom == z then return end
+    b.zoom = z
+    local inset = 0.08 + z / 100 * 0.5
+    b.icon:SetTexCoord(inset, 1 - inset, inset, 1 - inset)
 end
 
 local function ApplyFonts(b)
@@ -339,10 +361,6 @@ local function SetVisible(b)
     end
 end
 
-local function SetBorder(b, r, g, bl, a)
-    for _, t in ipairs(b.border) do t:SetColorTexture(r, g, bl, a or 1) end
-end
-
 local function UpdateButton(b)
     local e = b.entry
     if not e then return end
@@ -364,14 +382,12 @@ local function UpdateButton(b)
         else
             b.cooldown:Clear()
         end
-        -- on you: green border; the timer turns gold when it's running low
+        -- on you: the timer turns gold when it's running low
         if left < WARN then b.time:SetTextColor(1, 0.82, 0) else b.time:SetTextColor(1, 1, 1) end
-        SetBorder(b, 0.15, 0.85, 0.2)
     else
-        -- not on you: yellow border
+        -- not on you: no timer
         b.time:SetText("")
         b.cooldown:Clear()
-        SetBorder(b, 1, 0.9, 0.1)
     end
     b.name = name
 end
@@ -394,8 +410,8 @@ local function ShowTooltip(b)
     GameTooltip:Show()
 end
 
--- Pressing a button: its icon squeezes in a little and springs back inside the border (the
--- border and the background stay still, so its thin lines stay sharp). What moves is a plain
+-- Pressing a button: its icon squeezes in a little and springs back (the background stays
+-- still). What moves is a plain
 -- frame holding the icon; the secure button that does the click stays put, so this works in
 -- combat too.
 local function PressAnimation(art)
@@ -415,8 +431,8 @@ local function PressAnimation(art)
         if a.SetSmoothing then a:SetSmoothing(smooth) end
     end
     step(1, 1, 0.82, 0.06, "OUT")     -- squeeze
-    step(2, 0.82, 1.04, 0.09, "OUT")  -- spring past (hidden under the border)
-    step(3, 1.04, 1, 0.07, "IN_OUT")  -- settle
+    step(2, 0.82, 1.03, 0.09, "OUT")  -- spring a touch past
+    step(3, 1.03, 1, 0.07, "IN_OUT")  -- settle
     return ag
 end
 
@@ -429,8 +445,7 @@ local function MakeButton(i)
     bg:SetColorTexture(0, 0, 0, 0.6)
     -- the icon and its timer swipe: what the press animation moves
     local art = CreateFrame("Frame", nil, b)
-    art:SetPoint("TOPLEFT", 2, -2)
-    art:SetPoint("BOTTOMRIGHT", -2, 2)
+    art:SetAllPoints()
     b.art = art
     b.icon = art:CreateTexture(nil, "ARTWORK")
     b.icon:SetAllPoints()
@@ -440,22 +455,15 @@ local function MakeButton(i)
     b.cooldown:SetReverse(true)
     if b.cooldown.SetHideCountdownNumbers then b.cooldown:SetHideCountdownNumbers(true) end
     if b.cooldown.SetDrawEdge then b.cooldown:SetDrawEdge(false) end
-    -- the border stays still, over the icon
-    local edge = CreateFrame("Frame", nil, b)
-    edge:SetAllPoints()
-    edge:SetFrameLevel(b.cooldown:GetFrameLevel() + 1)
-    b.border = {}
-    for _, side in ipairs({ { "TOPLEFT", "TOPRIGHT", nil, 2 }, { "BOTTOMLEFT", "BOTTOMRIGHT", nil, 2 },
-                            { "TOPLEFT", "BOTTOMLEFT", 2, nil }, { "TOPRIGHT", "BOTTOMRIGHT", 2, nil } }) do
-        local t = edge:CreateTexture(nil, "OVERLAY")
-        t:SetPoint(side[1])
-        t:SetPoint(side[2])
-        if side[3] then t:SetWidth(side[3]) else t:SetHeight(side[4]) end
-        b.border[#b.border + 1] = t
-    end
     local textHolder = CreateFrame("Frame", nil, b)
     textHolder:SetAllPoints()
-    textHolder:SetFrameLevel(edge:GetFrameLevel() + 1)
+    textHolder:SetFrameLevel(b.cooldown:GetFrameLevel() + 2)
+    -- a soft light over the button while the mouse is on it
+    b.hover = textHolder:CreateTexture(nil, "BACKGROUND")
+    b.hover:SetAllPoints()
+    b.hover:SetColorTexture(1, 1, 1, 0.15)
+    b.hover:SetBlendMode("ADD")
+    b.hover:Hide()
     b.time = textHolder:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
     b.time:SetPoint("CENTER", 0, 0)
     b.count = textHolder:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
@@ -464,8 +472,8 @@ local function MakeButton(i)
     b:HookScript("OnMouseDown", function(self)
         if self.press then self.press:Stop(); self.press:Play() end
     end)
-    b:HookScript("OnEnter", ShowTooltip)
-    b:HookScript("OnLeave", function() GameTooltip:Hide() end)
+    b:HookScript("OnEnter", function(self) self.hover:Show(); ShowTooltip(self) end)
+    b:HookScript("OnLeave", function(self) self.hover:Hide(); GameTooltip:Hide() end)
     -- note which hand a weapon buff went on (the click itself is the game's)
     b:HookScript("PostClick", function(self, mouse)
         if self.isWeapon and self.entry then
@@ -565,6 +573,13 @@ end
 local function ApplyLook()
     head:SetShown(Opt("title"))
     SetFont(titleText, GameFontNormalSmall)
+    -- the unlocked bar's texts in the bar's font too
+    SetFont(mover.text, GameFontHighlightSmall)
+    SetFont(mover.matchW.text, GameFontHighlightSmall)
+    SetFont(mover.matchH.text, GameFontHighlightSmall)
+    local lock = Opts().matchLock
+    mover.matchW.text:SetText(lock and lock.which == "width" and "|cff40ff40Width matched|r" or "Match width")
+    mover.matchH.text:SetText(lock and lock.which == "height" and "|cff40ff40Height matched|r" or "Match height")
     bar.bg:SetShown(Opt("background"))
     bar:SetAlpha(Opt("alpha"))
     local scale = Opt("scale")
@@ -575,7 +590,9 @@ local function ApplyLook()
         bar:SetScale(scale)
         if x and y then
             local o = Opts()
-            o.pos = { Anchor(), math.floor(x * old / scale + 0.5), math.floor(y * old / scale + 0.5) }
+            -- not rounded: rounding to whole units at the new size moved the bar a little each
+            -- time the size changed (a matched bar changes size whenever items come and go)
+            o.pos = { Anchor(), x * old / scale, y * old / scale }
             o.point = nil
             PlaceBar()
         end
@@ -594,7 +611,7 @@ end
 
 local function MakeBar()
     bar = CreateFrame("Frame", "QuintasRaidConsumablesBuffBar", UIParent)
-    bar:SetFrameStrata("MEDIUM")
+    bar:SetFrameStrata(QPP:BuffBarStrata())
     bar:SetClampedToScreen(true)
     bar:SetMovable(true)
     bar.bg = bar:CreateTexture(nil, "BACKGROUND")
@@ -630,7 +647,7 @@ local function MakeBar()
     QPP:WhenSkinned(function() local r, g, b = QPP:Accent(); title:SetTextColor(r, g, b) end)
     bar.empty = bar:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     bar.empty:SetPoint("TOPLEFT", 6, -(HEAD_H + 2))
-    bar.empty:SetText("Nothing with a lasting buff on your list yet.")
+    bar.empty:SetText("Nothing ticked on your list in your bags.")
 
     closeButton = CreateFrame("Button", nil, head)
     closeButton:SetSize(14, 14)
@@ -665,6 +682,36 @@ local function MakeBar()
     mover:SetScript("OnMouseUp", function(_, mouse)
         if mouse == "RightButton" then QPP:SetBuffBarLocked(true) end
     end)
+    -- Match width / Match height (like EllesmereUI's): pick another part of your screen and the
+    -- bar is sized to it (its Size setting changes)
+    local function MatchButton(label, which)
+        local b = CreateFrame("Button", nil, mover)
+        b:SetSize(84, 16)
+        b.bg = b:CreateTexture(nil, "BACKGROUND")
+        b.bg:SetAllPoints()
+        b.bg:SetColorTexture(0, 0, 0, 0.75)
+        b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        b.text:SetPoint("CENTER")
+        b.text:SetText(label)
+        b:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+        b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        b:SetScript("OnClick", function(_, mouse)
+            if mouse == "RightButton" then QPP:ClearBuffBarMatch() else QPP:StartBuffBarMatch(which) end
+        end)
+        b:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText(label)
+            GameTooltip:AddLine(("Then click something on your screen: the bar gets its %s. It picks the whole thing (an action bar, not one button); the mouse wheel steps down to smaller parts and back. Right-click or Esc cancels."):format(which), 1, 1, 1, true)
+            GameTooltip:AddLine(("Once matched, the bar keeps that %s when you add or remove items. Right-click this button, or move the Size slider, to stop."):format(which), 0.4, 0.8, 1, true)
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        return b
+    end
+    mover.matchW = MatchButton("Match width", "width")
+    mover.matchW:SetPoint("BOTTOMLEFT", bar, "TOPLEFT", 0, 2)
+    mover.matchH = MatchButton("Match height", "height")
+    mover.matchH:SetPoint("LEFT", mover.matchW, "RIGHT", 4, 0)
     mover:SetShown(not Opt("locked"))
 
     bar.elapsed = 0
@@ -689,6 +736,7 @@ local function Build()
     if InCombatLockdown() then buildPending = true; return end
     buildPending = false
     if not bar then MakeBar() end
+    bar:SetFrameStrata(QPP:BuffBarStrata())
     local items = BarItems()
     signature = Signature(items)
     bar.weaponCount = 0
@@ -715,7 +763,7 @@ local function Build()
         end
         b.overflow = false
         ApplyFonts(b)
-        ApplyBorder(b)
+        ApplyZoom(b)
         UpdateButton(b)   -- also hides it if its buff is up
     end
     for i = #items + 1, #buttons do
@@ -728,6 +776,20 @@ local function Build()
     bar.empty:SetPoint("TOPLEFT", 6, -((Opt("title") and HEAD_H or PAD) + 2))
     Layout(#items)
     if #items == 0 then bar:SetSize(math.max(bar:GetWidth(), 250), math.max(bar:GetHeight(), (Opt("title") and HEAD_H or PAD) + 20)) end
+    -- matched to another frame's width or height: the Size follows, so adding or removing
+    -- items keeps that width (or height)
+    local lock = Opts().matchLock
+    if lock and #items > 0 then
+        local dim = lock.which == "height" and bar:GetHeight() or bar:GetWidth()
+        if dim and dim > 0 then
+            local scale = math.max(0.5, math.min(2, lock.size / dim))
+            scale = math.floor(scale * 1000 + 0.5) / 1000
+            if scale ~= Opts().scale and QPP.Trace then
+                QPP:Trace("buff bar %s kept at %.0f: %d buttons, size %.3f -> %.3f", lock.which, lock.size, #items, Opts().scale or 1, scale)
+            end
+            Opts().scale = scale
+        end
+    end
     ApplyLook()
 end
 
@@ -762,8 +824,19 @@ end
 ---------------------------------------------------------------------------
 function QPP:BuffBarOption(key) return Opt(key) end
 
+-- The layer the bar is drawn on (above or below other windows); Medium by default
+QPP.STRATAS = { { "BACKGROUND", "Background (lowest)" }, { "LOW", "Low" }, { "MEDIUM", "Medium" },
+    { "HIGH", "High" }, { "DIALOG", "Dialog" }, { "FULLSCREEN", "Fullscreen" },
+    { "FULLSCREEN_DIALOG", "Fullscreen dialog" }, { "TOOLTIP", "Topmost" } }
+function QPP:BuffBarStrata()
+    local want = Opt("strata")
+    for _, st in ipairs(self.STRATAS) do if st[1] == want then return want end end
+    return DEFAULTS.strata
+end
+
 function QPP:SetBuffBarOption(key, value)
     local o = Opts()
+    if key == "scale" then o.matchLock = nil end   -- you set the Size yourself: no longer matched
     if key == "growUp" and bar and not InCombatLockdown() then
         o.growUp = value
         SavePosition()   -- same place on screen, now held by the other corner
@@ -783,6 +856,209 @@ function QPP:BuffBarFit()
     local items = BarItems()
     local _, _, _, fits = Slots(items)
     return fits, #items
+end
+
+---------------------------------------------------------------------------
+-- Matching the bar's width or height to another frame (unlocked bar: Match width / Match
+-- height). A see-through layer over the screen shows the frame under your mouse with its name
+-- and size; the mouse wheel steps out to the bigger frames around it (and back in). Click to
+-- take it: the bar's Size is set so its width (or height) on screen equals that frame's.
+-- Right-click or Esc cancels; combat cancels too.
+---------------------------------------------------------------------------
+local picker
+local pick = { list = nil, depth = 1, which = nil }   -- what the picker is on
+local MIN_SCALE, MAX_SCALE = 0.5, 2
+
+-- every visible frame under the mouse, smallest first (not the whole screen, not the bar).
+-- It only looks down the frames the mouse is over (and into size-less holders, which can hold
+-- buttons outside themselves), not at every frame in the game.
+local function FramesUnderMouse()
+    local list = {}
+    local sw, sh = UIParent:GetWidth() * UIParent:GetEffectiveScale(), UIParent:GetHeight() * UIParent:GetEffectiveScale()
+    local seen = 0
+    local function Visit(f, depth)
+        if depth > 20 or seen > 4000 then return end
+        local ok, kids = pcall(function() return { f:GetChildren() } end)
+        if not ok then return end
+        for _, c in ipairs(kids) do
+            seen = seen + 1
+            if c ~= bar and c ~= picker then
+                local okV, visible, over, w, h, sc = pcall(function()
+                    if (c.IsForbidden and c:IsForbidden()) or not c:IsVisible() then return false end
+                    return true, c:IsMouseOver(), c:GetWidth(), c:GetHeight(), c:GetEffectiveScale()
+                end)
+                if okV and visible and Readable(w) and Readable(h) and w and h then
+                    local pw, ph = w * sc, h * sc
+                    if over and pw >= 8 and ph >= 8 and pw * ph < sw * sh * 0.8 then
+                        list[#list + 1] = { frame = c, w = pw, h = ph, area = pw * ph }
+                    end
+                    if over or pw < 8 or ph < 8 then Visit(c, depth + 1) end
+                end
+            end
+        end
+    end
+    Visit(UIParent, 0)
+    table.sort(list, function(a, b) return a.area < b.area end)
+    return list
+end
+
+QPP.BuffBarFramesUnderMouse = function() return FramesUnderMouse() end   -- for checking
+
+local function FrameLabel(f)
+    local ok, name = pcall(function() return f.GetDebugName and f:GetDebugName() or f:GetName() end)
+    name = ok and Readable(name) and name or nil
+    return (name and name ~= "") and name or "(a frame with no name)"
+end
+
+local function PickerFont()
+    if picker then SetFont(picker.label, GameFontHighlight) end
+end
+
+local function StopPicker()
+    if not picker then return end
+    picker:Hide()
+    pick.list, pick.depth, pick.which = nil, 1, nil
+end
+
+-- pick.depth counts from the biggest frame (1, the whole thing) down to the smallest
+local function PickerTarget()
+    local list = pick.list
+    if not list or #list == 0 then return nil end
+    return list[math.max(1, #list - math.min(pick.depth, #list) + 1)]
+end
+
+local function ShowTarget()
+    local t = PickerTarget()
+    local box, label = picker.box, picker.label
+    if not t then
+        box:Hide()
+        label:SetText(("Match %s: point at something and click it. Right-click or Esc cancels."):format(pick.which))
+        return
+    end
+    local f = t.frame
+    local scale = picker:GetEffectiveScale()
+    box:ClearAllPoints()
+    local ok = pcall(function()
+        box:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", f:GetLeft() * f:GetEffectiveScale() / scale, f:GetBottom() * f:GetEffectiveScale() / scale)
+    end)
+    if not ok then box:Hide(); return end
+    box:SetSize(t.w / scale, t.h / scale)
+    box:Show()
+    label:SetText(("%s  |cffffffff%d x %d|r\nClick: match its %s.  Wheel: bigger / smaller part (%d of %d).  Right-click or Esc: cancel.")
+        :format(FrameLabel(f), math.floor(t.w / UIParent:GetEffectiveScale() + 0.5), math.floor(t.h / UIParent:GetEffectiveScale() + 0.5),
+            pick.which, math.min(pick.depth, #pick.list), #pick.list))
+end
+
+local function ApplyMatch(t)
+    if InCombatLockdown() then QPP:Print("The buff bar can't change size in combat."); return end
+    local which = pick.which
+    local barSize = which == "width" and bar:GetWidth() or bar:GetHeight()
+    local now = barSize * bar:GetEffectiveScale()
+    local want = which == "width" and t.w or t.h
+    if not (now and now > 0) then return end
+    local scale = Opt("scale") * want / now
+    local clamped = math.max(MIN_SCALE, math.min(MAX_SCALE, scale))
+    clamped = math.floor(clamped * 100 + 0.5) / 100
+    -- kept: the size it matched, in screen units (the bar's Size follows it from now on)
+    Opts().matchLock = { which = which, size = want / UIParent:GetEffectiveScale() }
+    if QPP.Trace then QPP:Trace("buff bar %s matched to %s: %.0f", which, FrameLabel(t.frame), Opts().matchLock.size) end
+    Opts().scale = clamped
+    if bar:IsShown() then Build() end
+    if QPP.RefreshBuffBarSettings then QPP:RefreshBuffBarSettings() end
+    if scale < MIN_SCALE or scale > MAX_SCALE then
+        QPP:Print(("Matching %s's %s needs a size of %d%%; the bar goes from %d%% to %d%%, so it's set to %d%%. Changing buttons per row or rows gets it closer.")
+            :format(FrameLabel(t.frame), which, math.floor(scale * 100 + 0.5), math.floor(MIN_SCALE * 100), math.floor(MAX_SCALE * 100), math.floor(clamped * 100 + 0.5)))
+    else
+        QPP:Print(("Buff bar %s matched to %s (size %d%%)."):format(which, FrameLabel(t.frame), math.floor(clamped * 100 + 0.5)))
+    end
+end
+
+local function MakePicker()
+    picker = CreateFrame("Frame", nil, UIParent)
+    picker:SetAllPoints(UIParent)
+    picker:SetFrameStrata("TOOLTIP")
+    picker:SetFrameLevel(9000)
+    picker:EnableMouse(true)
+    picker:EnableMouseWheel(true)
+    picker:EnableKeyboard(true)
+    local shade = picker:CreateTexture(nil, "BACKGROUND")
+    shade:SetAllPoints()
+    shade:SetColorTexture(0, 0, 0, 0.15)
+    picker.box = CreateFrame("Frame", nil, picker)
+    local fill = picker.box:CreateTexture(nil, "ARTWORK")
+    fill:SetAllPoints()
+    fill:SetColorTexture(0.2, 0.8, 1, 0.25)
+    for _, side in ipairs({ { "TOPLEFT", "TOPRIGHT", nil, 2 }, { "BOTTOMLEFT", "BOTTOMRIGHT", nil, 2 },
+                            { "TOPLEFT", "BOTTOMLEFT", 2, nil }, { "TOPRIGHT", "BOTTOMRIGHT", 2, nil } }) do
+        local t = picker.box:CreateTexture(nil, "OVERLAY")
+        t:SetPoint(side[1]); t:SetPoint(side[2])
+        if side[3] then t:SetWidth(side[3]) else t:SetHeight(side[4]) end
+        t:SetColorTexture(0.2, 0.8, 1, 1)
+    end
+    local plate = CreateFrame("Frame", nil, picker)
+    plate:SetPoint("TOP", UIParent, "TOP", 0, -60)
+    plate:SetSize(700, 44)
+    local plateBg = plate:CreateTexture(nil, "BACKGROUND")
+    plateBg:SetAllPoints()
+    plateBg:SetColorTexture(0, 0, 0, 0.8)
+    picker.label = plate:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    picker.label:SetPoint("CENTER")
+    picker.label:SetWidth(680)
+    picker.elapsed = 0
+    picker:SetScript("OnUpdate", function(self, elapsed)
+        if InCombatLockdown() then StopPicker(); return end
+        self.elapsed = self.elapsed + elapsed
+        if self.elapsed < 0.1 then return end
+        self.elapsed = 0
+        -- only when the mouse has moved
+        local x, y = GetCursorPosition()
+        if pick.list and pick.x and math.abs(x - pick.x) < 2 and math.abs(y - pick.y) < 2 then return end
+        pick.x, pick.y = x, y
+        local list = FramesUnderMouse()
+        -- onto something else: start again at the whole of it (its biggest frame)
+        local big, oldBig = list[#list], pick.list and pick.list[#pick.list]
+        if not big or not oldBig or big.frame ~= oldBig.frame then pick.depth = 1 end
+        pick.list = list
+        ShowTarget()
+    end)
+    picker:SetScript("OnMouseWheel", function(self, delta)
+        if not pick.list then return end
+        pick.depth = math.max(1, math.min(#pick.list, pick.depth + (delta > 0 and -1 or 1)))   -- up: bigger
+        ShowTarget()
+    end)
+    picker:SetScript("OnMouseUp", function(self, mouse)
+        if mouse == "RightButton" then StopPicker(); return end
+        if mouse ~= "LeftButton" then return end
+        local t = PickerTarget()
+        if t then ApplyMatch(t) end
+        StopPicker()
+    end)
+    picker:SetScript("OnKeyDown", function(self, key)
+        if key == "ESCAPE" then
+            self:SetPropagateKeyboardInput(false)
+            StopPicker()
+        else
+            self:SetPropagateKeyboardInput(true)
+        end
+    end)
+    picker:Hide()
+end
+
+function QPP:ClearBuffBarMatch()
+    if not Opts().matchLock then return end
+    Opts().matchLock = nil
+    self:Print("Buff bar no longer matched: its Size stays where it is.")
+    if bar and bar:IsShown() and not InCombatLockdown() then Build() end
+end
+
+function QPP:StartBuffBarMatch(which)
+    if InCombatLockdown() then self:Print("The buff bar can't change size in combat."); return end
+    if not bar then return end
+    if not picker then MakePicker() end
+    PickerFont()
+    pick.which, pick.list, pick.depth, pick.x, pick.y = which, nil, 1, nil, nil
+    picker:Show()
+    ShowTarget()
 end
 
 function QPP:BuffBarLocked() return Opt("locked") and true or false end
@@ -848,6 +1124,8 @@ local function ListChanged()
     if Signature(BarItems()) ~= signature then Build() end
 end
 hooksecurefunc(QPP, "RefreshConsumables", function() C_Timer.After(0.3, ListChanged) end)
+-- a buff that runs out on an item you no longer carry: its button goes (checked now and then)
+C_Timer.NewTicker(5, function() if not InCombatLockdown() then ListChanged() end end)
 
 local events = CreateFrame("Frame")
 for _, ev in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_ENABLED",
