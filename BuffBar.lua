@@ -188,6 +188,27 @@ HaveOrOn = function(e)
 end
 
 -- seconds left for a button (0 = off), total seconds (for the swipe), hand (weapons)
+-- seconds left of an item's own buff (0 = off), and its total; remembered for when the game
+-- stops telling us (combat)
+local function ItemRemaining(id, now)
+    local left, total
+    local spellID = ItemSpell(id)
+    if spellID then left, total = AuraBySpell(spellID) end
+    if EatsForBuff(id) and left == 0 then left, total = FoodBuff() end
+    if left ~= nil and not (left == 0 and InCombatLockdown()) then
+        -- seen for sure
+        if left > 0 and left ~= math.huge then
+            known[id] = { expires = now + left, total = (total and total > 0) and total or left }
+        else
+            known[id] = nil
+        end
+        return left, total
+    end
+    local k = known[id]
+    if k and k.expires > now then return k.expires - now, k.total end
+    return 0
+end
+
 local function Remaining(b)
     local e = b.entry
     local now = GetTime()
@@ -227,23 +248,18 @@ local function Remaining(b)
         end
         return 0
     end
-    local left, total
-    local spellID = ItemSpell(e.id)
-    if spellID then left, total = AuraBySpell(spellID) end
-    if EatsForBuff(e.id) and left == 0 then left, total = FoodBuff() end
-    local key = e.id
-    if left ~= nil and not (left == 0 and InCombatLockdown()) then
-        -- seen for sure: remember it for when the game stops telling us (combat)
-        if left > 0 and left ~= math.huge then
-            known[key] = { expires = now + left, total = (total and total > 0) and total or left }
-        else
-            known[key] = nil
+    local left, total = ItemRemaining(e.id, now)
+    -- flasks share one timer: any flask on you counts for every flask button
+    local st = QPP.stacking and QPP.stacking[e.id]
+    if st and st.group == "flask" and left ~= math.huge then
+        for id, other in pairs(QPP.stacking) do
+            if id ~= e.id and other.group == "flask" then
+                local l, t = ItemRemaining(id, now)
+                if l and l > (left or 0) and l ~= math.huge then left, total = l, t end
+            end
         end
-        return left, total
     end
-    local k = known[key]
-    if k and k.expires > now then return k.expires - now, k.total end
-    return 0
+    return left, total
 end
 
 ---------------------------------------------------------------------------
@@ -738,10 +754,11 @@ local function Build()
     if not bar then MakeBar() end
     bar:SetFrameStrata(QPP:BuffBarStrata())
     local items = BarItems()
-    signature = Signature(items)
     bar.weaponCount = 0
     for _, e in ipairs(items) do if IsWeapon(e) then bar.weaponCount = bar.weaponCount + 1 end end
     for i, e in ipairs(items) do
+      -- one button going wrong doesn't stop the rest (and it's written to the log)
+      local ok, err = pcall(function()
         local b = buttons[i] or MakeButton(i)
         b.entry = e
         b.isWeapon = IsWeapon(e)
@@ -765,6 +782,8 @@ local function Build()
         ApplyFonts(b)
         ApplyZoom(b)
         UpdateButton(b)   -- also hides it if its buff is up
+      end)
+      if not ok and QPP.Trace then QPP:Trace("buff bar button %d (item %s) failed: %s", i, tostring(e.id), tostring(err)) end
     end
     for i = #items + 1, #buttons do
         buttons[i].entry = nil
@@ -791,12 +810,16 @@ local function Build()
         end
     end
     ApplyLook()
+    -- only now: if anything above stopped half way, the next check builds the bar again
+    signature = Signature(items)
 end
 
 local function Wanted()
     local o = Opts()
     if preview or not Opt("locked") then return true end
     if not o.shown then return false end
+    -- nothing ticked in your bags: no bar (it comes back when you carry something)
+    if #BarItems() == 0 then return false end
     if o.raidOnly then
         local _, kind = IsInInstance()
         return kind == "raid"
@@ -1120,7 +1143,11 @@ QPP.commands.lock = function() QPP:SetBuffBarLocked(true) end
 
 -- the list changed: remake the buttons if the items for the bar changed
 local function ListChanged()
-    if not (bar and bar:IsShown()) then return end
+    if InCombatLockdown() then return end
+    local shown = bar and bar:IsShown()
+    -- hidden because there was nothing to show, or shown with nothing left: show or hide it
+    if (Wanted() and true or false) ~= (shown and true or false) then Apply(); return end
+    if not shown then return end
     if Signature(BarItems()) ~= signature then Build() end
 end
 hooksecurefunc(QPP, "RefreshConsumables", function() C_Timer.After(0.3, ListChanged) end)
