@@ -430,6 +430,12 @@ QPP.recipes = {
     [13510] = { 1, { 8846, 20 }, { 13423, 6 }, { 13468, 1 }, { 8925, 1 }, spell = 17635 },   -- Flask of the Titans
     [13511] = { 1, { 13463, 20 }, { 13467, 6 }, { 13468, 1 }, { 8925, 1 }, spell = 17636 },   -- Flask of Distilled Wisdom
     [13512] = { 1, { 13463, 20 }, { 13465, 6 }, { 13468, 1 }, { 8925, 1 }, spell = 17637 },   -- Flask of Supreme Power
+    -- the Natural flasks (Forever; Wowhead and other databases, 27 Dec 2026). Death Lotus
+    -- 248822, Demonsage 248821, Marefoil 248823
+    [274273] = { 1, { 248822, 1 }, { 248821, 12 }, { 13464, 9 }, { 18256, 1 }, spell = 1293559 },   -- Flask of Natural Accuracy
+    [274274] = { 1, { 248822, 1 }, { 248821, 18 }, { 13465, 6 }, { 18256, 1 }, spell = 1293560 },   -- Flask of Natural Aggression
+    [274275] = { 1, { 248822, 1 }, { 248823, 12 }, { 13463, 9 }, { 18256, 1 }, spell = 1293561 },   -- Flask of Natural Precision
+    [274276] = { 1, { 248822, 1 }, { 248823, 18 }, { 13467, 6 }, { 18256, 1 }, spell = 1293562 },   -- Flask of Natural Swiftness
     [13513] = { 1, { 13467, 20 }, { 13465, 6 }, { 13468, 1 }, { 8925, 1 }, spell = 17638 },   -- Flask of Chromatic Resistance
     [13928] = { 1, { 13755, 1 }, { 3713, 1 }, spell = 18240 },   -- Grilled Squid
     [13932] = { 1, { 13760, 1 }, spell = 18244 },   -- Poached Sunscale Salmon
@@ -485,6 +491,13 @@ QPP.recipes = {
     [260817] = { 1, { 15994, 2 }, { 11371, 1 }, { 15992, 3 }, { 14047, 3 }, { 260815, 1 }, spell = 1266930 },   -- EZ-Thro Dark Bomb
     [284869] = { 3, { 18631, 1 }, { 12359, 1 }, { 15992, 3 }, { 14047, 2 }, spell = 1317270 },   -- Unsanctified Grenade
     [286152] = { 1, { 13890, 1 }, { 3713, 1 }, spell = 1319313 },   -- Plated Armorfish
+}
+
+-- charges the game doesn't show on the item (the addon can't read them): uses per item
+QPP.knownCharges = {
+    [20750] = 5,   -- Wizard Oil: 5 charges of 30 minutes
+    [20749] = 5,   -- Brilliant Wizard Oil: the same (Wowhead, 27 Dec 2026)
+    -- not Blessed Wizard Oil (23123): Wowhead and other databases give it 1 charge of 1 hour
 }
 
 -- vials: sold by vendors (Empty, Leaded, Crystal and Imbued Vial)

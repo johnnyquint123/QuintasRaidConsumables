@@ -1585,6 +1585,7 @@ end
 
 -- Only weapon buffs (oils, stones, poisons, imbue scrolls) can have charges
 local function MayHaveCharges(id)
+    if QPP.knownCharges and QPP.knownCharges[id] then return true end
     LoadPresets()
     if presetSections[id] then return presetSections[id] == "weapon" end
     local i = QPP:FindConsumable(id)
@@ -1599,6 +1600,9 @@ function QPP:ConsumableCharges(id)
         self.db.consCharges, self.db.consChargesChecked = nil, true
     end
     if not MayHaveCharges(id) then return 1 end
+    -- known from outside the game (the item doesn't say): never fewer than that
+    local knownN = self.knownCharges and self.knownCharges[id]
+    if knownN then KeepCharges(id, knownN) end
     local saved = self.db.consCharges and self.db.consCharges[id]
     local now = GetTime()
     if chargesChecked[id] and now - chargesChecked[id] < 10 then return saved or 1 end
