@@ -1147,6 +1147,23 @@ local function Build()
     end)
     cog:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
+    -- left of the gear: what you've bought through the addon, and what it came to
+    local hist = CreateFrame("Button", nil, frame)
+    hist:SetSize(16, 16)
+    hist:SetPoint("RIGHT", cog, "LEFT", -4, 0)
+    hist:SetFrameLevel(frame:GetFrameLevel() + 10)
+    hist:SetNormalTexture("Interface\\Icons\\INV_Misc_Coin_01")
+    hist:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+    hist:SetScript("OnClick", function() QPP:TogglePurchaseHistory() end)
+    hist:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:SetText("Purchase history")
+        local c = QPP:ConsDB()
+        GameTooltip:AddLine(("Spent in all: %s"):format(Money(c.spentTotal or 0)), 1, 1, 1)
+        GameTooltip:Show()
+    end)
+    hist:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
     -- line 1: add box, ready-made list
     local addLabel = frame:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     addLabel:SetPoint("TOPLEFT", 16, -34)
@@ -1486,6 +1503,108 @@ local function UpdateBankBar()
     buyBar.take.count, buyBar.put.count = out.total, back.total
     if m.result then text = m.result .. "\n" .. text end
     buyBar.text:SetText(text)
+end
+
+---------------------------------------------------------------------------
+-- Purchase history window: newest first, with the grand total and the last 7 and 30 days
+---------------------------------------------------------------------------
+local histFrame
+local HIST_PAGE = 100    -- lines listed at first; "Show more" adds this many each time
+local histShown = HIST_PAGE
+
+function QPP:RefreshPurchaseHistory()
+    if not (histFrame and histFrame:IsShown()) then return end
+    local c = self:ConsDB()
+    local list = c.purchases or {}
+    local now = time()
+    local week, month = 0, 0
+    for _, p in ipairs(list) do
+        if now - p.t <= 7 * 86400 then week = week + p.price end
+        if now - p.t <= 30 * 86400 then month = month + p.price end
+    end
+    local since = c.spentSince and date("%d %b %Y", c.spentSince) or "-"
+    histFrame.total:SetText(("Spent in all: %s  |cff888888(%d purchases since %s)|r\nLast 7 days: %s     Last 30 days: %s")
+        :format(Money(c.spentTotal or 0), c.spentCount or 0, since, Money(week), Money(month)))
+    local lines = {}
+    for i = #list, math.max(1, #list - histShown + 1), -1 do
+        local p = list[i]
+        local name = (self:ConsumableInfo(p.id)) or ("item " .. p.id)
+        lines[#lines + 1] = ("|cff888888%s|r  %s x%d  %s  |cff888888(%s each)|r"):format(date("%d %b %H:%M", p.t), name, p.qty,
+            Money(p.price), Money(p.price / math.max(1, p.qty)))
+    end
+    if #lines == 0 then lines[1] = "|cff888888Nothing bought through the addon yet.|r" end
+    histFrame.text:SetText(table.concat(lines, "\n"))
+    local h = (tonumber(histFrame.text:GetStringHeight()) or 0) + 8
+    local left = #list - math.min(#list, histShown)
+    if left > 0 then
+        histFrame.more:ClearAllPoints()
+        histFrame.more:SetPoint("TOPLEFT", histFrame.child, "TOPLEFT", 2, -h)
+        histFrame.more:SetText(("Show more (%d left)"):format(left))
+        histFrame.more:Show()
+        h = h + 30
+    else
+        histFrame.more:Hide()
+    end
+    histFrame.child:SetHeight(math.max(40, h))
+end
+
+function QPP:TogglePurchaseHistory()
+    if not histFrame then
+        histFrame = CreateFrame("Frame", "QuintasRaidConsumablesHistory", UIParent, "BasicFrameTemplateWithInset")
+        QPP.historyFrame = histFrame
+        histFrame:SetSize(520, 420)
+        histFrame:SetPoint("CENTER", 0, 40)
+        histFrame:SetFrameStrata("DIALOG")
+        histFrame:SetToplevel(true)
+        histFrame:SetClampedToScreen(true)
+        histFrame:SetMovable(true)
+        histFrame:EnableMouse(true)
+        histFrame:RegisterForDrag("LeftButton")
+        histFrame:SetScript("OnDragStart", histFrame.StartMoving)
+        histFrame:SetScript("OnDragStop", histFrame.StopMovingOrSizing)
+        tinsert(UISpecialFrames, histFrame:GetName())
+        local title = histFrame.TitleText or histFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        if not histFrame.TitleText then title:SetPoint("TOP", 0, -5) end
+        title:SetText("Purchase history")
+        histFrame.total = histFrame:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+        histFrame.total:SetPoint("TOPLEFT", 14, -32)
+        histFrame.total:SetPoint("RIGHT", -14, 0)
+        histFrame.total:SetJustifyH("LEFT")
+        local scroll = CreateFrame("ScrollFrame", nil, histFrame, "UIPanelScrollFrameTemplate")
+        scroll:SetPoint("TOPLEFT", 12, -72)
+        scroll:SetPoint("BOTTOMRIGHT", -32, 40)
+        local child = CreateFrame("Frame", nil, scroll)
+        child:SetSize(470, 40)
+        scroll:SetScrollChild(child)
+        histFrame.child = child
+        histFrame.text = child:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        histFrame.text:SetPoint("TOPLEFT", 2, -2)
+        histFrame.text:SetWidth(466)
+        histFrame.text:SetJustifyH("LEFT")
+        histFrame.text:SetSpacing(3)
+        histFrame.more = CreateFrame("Button", nil, child, "UIPanelButtonTemplate")
+        histFrame.more:SetSize(160, 22)
+        histFrame.more:SetScript("OnClick", function()
+            histShown = histShown + HIST_PAGE
+            QPP:RefreshPurchaseHistory()
+        end)
+        histFrame.more:Hide()
+        local clear = CreateFrame("Button", nil, histFrame, "UIPanelButtonTemplate")
+        clear:SetSize(110, 22)
+        clear:SetPoint("BOTTOMRIGHT", -12, 10)
+        clear:SetText("Clear history")
+        clear:SetScript("OnClick", function() StaticPopup_Show("QRC_CLEAR_HISTORY") end)
+        StaticPopupDialogs["QRC_CLEAR_HISTORY"] = {
+            text = "Clear the purchase history and the grand total for this character? This can't be undone.",
+            button1 = YES or "Yes", button2 = NO or "No",
+            OnAccept = function() QPP:ClearPurchaseHistory() end,
+            timeout = 0, whileDead = true, hideOnEscape = true,
+        }
+        histFrame:SetScript("OnShow", function() histShown = HIST_PAGE; QPP:RefreshPurchaseHistory() end)
+        if QPP.Classic and QPP.Classic.Tree and QPP.ClassicActive and QPP:ClassicActive() then pcall(QPP.Classic.Tree, histFrame) end
+        histFrame:Hide()
+    end
+    histFrame:SetShown(not histFrame:IsShown())
 end
 
 function QPP:UpdateBuyBar()

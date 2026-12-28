@@ -159,6 +159,26 @@ end
 -- counted a second time when it does)
 local credit = {}
 
+-- Purchase history (per character): every purchase through the addon, newest last, and a
+-- grand total that keeps counting even when the oldest lines are dropped
+local HISTORY_MAX = 10000   -- about 600 KB of saved settings when full
+function QPP:RecordPurchase(id, qty, price)
+    local c = self:ConsDB()
+    c.purchases = c.purchases or {}
+    table.insert(c.purchases, { t = time(), id = id, qty = qty, price = price })
+    while #c.purchases > HISTORY_MAX do table.remove(c.purchases, 1) end
+    c.spentTotal = (c.spentTotal or 0) + price
+    c.spentCount = (c.spentCount or 0) + 1
+    c.spentSince = c.spentSince or time()
+    if self.RefreshPurchaseHistory then self:RefreshPurchaseHistory() end
+end
+
+function QPP:ClearPurchaseHistory()
+    local c = self:ConsDB()
+    c.purchases, c.spentTotal, c.spentCount, c.spentSince = nil, nil, nil, nil
+    if self.RefreshPurchaseHistory then self:RefreshPurchaseHistory() end
+end
+
 local function Finish()
     if buy.state ~= "buying" and buy.state ~= "unsure" then return end
     local item = Current()
@@ -177,6 +197,7 @@ local function Finish()
     end
     buy.bought = buy.bought + got
     if got > 0 then buy.spent = buy.spent + (buy.paid or 0) end
+    if got > 0 and item and buy.paid and buy.paid > 0 then QPP:RecordPurchase(item.id, got, buy.paid) end
     buy.pending, buy.message = nil, nil
     buy.state = "searching"   -- shown as working while it looks at what's still missing
     Notify()
@@ -186,7 +207,8 @@ end
 -- The click went through: wait for the word (the game's event, and the chat line)
 local function BeginPurchase(qty, price)
     local cur = Current()
-    QPP:Trace("paid: %s x%d", cur and (QPP:ConsumableInfo(cur.id) or cur.id) or "?", qty or 0)
+    QPP:Trace("paid: %s x%d for %s", cur and (QPP:ConsumableInfo(cur.id) or cur.id) or "?", qty or 0,
+        price and GetCoinText and GetCoinText(price) or tostring(price))
     buy.state, buy.message = "buying", nil
     buy.expect, buy.got, buy.paid, buy.confirmed = qty or 0, 0, price, false
     buy.purchase = (buy.purchase or 0) + 1
@@ -570,7 +592,9 @@ end
 
 -- Separate stacks: every stack is its own purchase (one click each), so among the stacks no
 -- bigger than what's missing, the biggest one priced within 10% of the cheapest per item
--- (fewer clicks for a few copper more); if every stack is bigger, the cheapest stack overall
+-- (fewer clicks for a few copper more). But a bigger stack is taken instead when it covers all
+-- that's missing for less per missing item (one oil for 3g loses to five for 2g); if every
+-- stack is bigger, the cheapest stack overall
 local STACK_TOLERANCE = 1.10
 local function OnItemResults(itemKey)
     local item = Current()
@@ -604,7 +628,25 @@ local function OnItemResults(itemKey)
             end
         end
     end
+    -- the cheapest stack that covers everything that's missing, by its whole price
+    local covers
+    for i = 1, n do
+        local r = C_AuctionHouse.GetItemSearchResultInfo(itemKey, i)
+        if r and r.auctionID and r.buyoutAmount and r.buyoutAmount > 0 and (r.quantity or 0) >= item.need
+            and not r.containsOwnerItem then
+            if not covers or r.buyoutAmount < covers.buyoutAmount then covers = r end
+        end
+    end
     local pick = best or cheapest
+    if best and covers and covers ~= best
+        and covers.buyoutAmount / item.need < best.buyoutAmount / best.quantity then
+        pick = covers
+    end
+    if pick and QPP.Trace then
+        QPP:Trace("stacks for %s (%d missing): %d listed; took %d for %s%s", (QPP:ConsumableInfo(item.id)) or tostring(item.id),
+            item.need, n, pick.quantity, GetCoinText and GetCoinText(pick.buyoutAmount) or tostring(pick.buyoutAmount),
+            covers and covers ~= pick and (", cheapest covering stack " .. covers.quantity .. " for " .. (GetCoinText and GetCoinText(covers.buyoutAmount) or tostring(covers.buyoutAmount))) or "")
+    end
     item.available = available
     if pick then
         item.auction = { auctionID = pick.auctionID, quantity = pick.quantity, price = pick.buyoutAmount }
